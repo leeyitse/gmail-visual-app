@@ -118,6 +118,28 @@ export async function replaceAllMessages(messages) {
   });
 }
 
+/**
+ * Upserts a batch of messages into IndexedDB without clearing existing cached items.
+ * Used during throttled/resumable sync so progress is preserved across interruptions.
+ */
+export async function putMessagesBatch(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_MESSAGES, 'readwrite');
+    const store = tx.objectStore(STORE_MESSAGES);
+
+    for (const msg of messages) {
+      if (msg && msg.id) {
+        store.put(msg);
+      }
+    }
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function getAllLabels() {
   const db = await openDb();
   return new Promise((resolve, reject) => {

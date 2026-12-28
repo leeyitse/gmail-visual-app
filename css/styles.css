@@ -642,22 +642,84 @@ button {
 }
 
 .progress-bar-track {
-  margin-top: 8px;
-  height: 6px;
+  margin-top: 10px;
+  height: 10px;
   border-radius: var(--radius-pill);
   background: var(--border-color);
   overflow: hidden;
+  width: 100%;
 }
 
 .progress-bar-fill {
   height: 100%;
-  width: 45%;
+  width: 0%;
   background: var(--accent);
   border-radius: var(--radius-pill);
+  transition: width 0.25s ease, background-color 0.2s ease;
+}
+
+.progress-bar-fill.waiting {
+  background: var(--warn-solid);
 }
 
 .progress-bar-fill.indeterminate {
+  width: 45%;
   animation: progressSlide 1.3s ease-in-out infinite;
+}
+
+.sync-progress-box {
+  width: 100%;
+  min-width: 0;
+}
+
+.sync-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.sync-progress-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sync-progress-pct {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.banner-warn .sync-progress-pct {
+  color: var(--warn-text);
+}
+
+.sync-progress-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.sync-progress-msg-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 @keyframes progressSlide {

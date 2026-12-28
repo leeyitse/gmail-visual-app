@@ -6,24 +6,24 @@ import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228a';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228a';
+} from './config.js?v=20261228b';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228b';
 import {
   clearAllCache,
   getAllLabels,
   getAllMessages,
   getAllMeta,
-} from './db.js?v=20261228a';
-import { getTokenState, revokeToken } from './auth.js?v=20261228a';
-import { runGmailSync } from './sync.js?v=20261228a';
+} from './db.js?v=20261228b';
+import { getTokenState, revokeToken } from './auth.js?v=20261228b';
+import { runGmailSync } from './sync.js?v=20261228b';
 import {
   analyzeMessages,
   CATEGORY_LABELS,
   formatBytes,
   formatDateTime,
   generateExportSummary,
-} from './analyzer.js?v=20261228a';
-import { createMockGmailDataset } from './mock-data.js?v=20261228a';
+} from './analyzer.js?v=20261228b';
+import { createMockGmailDataset } from './mock-data.js?v=20261228b';
 
 const state = {
   messages: [],
@@ -56,7 +56,7 @@ function showToast(message, variant = 'safe') {
   container.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 4200);
+  }, 4500);
 }
 
 function getActiveData() {
@@ -119,6 +119,94 @@ function switchView(viewName, mobileTab = null, scrollTargetId = null) {
   }
 }
 
+function renderSyncProgress(info = {}) {
+  const banner = $('sync-progress-banner');
+  if (!banner) return;
+
+  const isWaiting = Boolean(info.isWaiting || info.phase === 'backoff' || info.phase === 'throttling');
+  banner.classList.toggle('banner-warn', isWaiting);
+  banner.classList.toggle('banner-info', !isWaiting);
+
+  const stageBadge = $('sync-stage-badge');
+  if (stageBadge) {
+    stageBadge.textContent = isWaiting
+      ? info.waitType === 'backoff'
+        ? `限速退避重試 (${info.attempt || 1}/${info.maxRetries || APP_CONFIG.SYNC_MAX_RETRIES})`
+        : '配額節流等候'
+      : info.stageLabel || '同步中';
+    stageBadge.className = isWaiting ? 'tag warn' : 'tag accent';
+  }
+
+  const countText = $('sync-count-text');
+  if (countText) {
+    const fetched = Number(info.fetched || 0);
+    const total = Number(info.total || 0);
+    if (total > 0) {
+      countText.textContent = `已抓 ${fetched.toLocaleString()} / ${total.toLocaleString()} 封`;
+    } else if (fetched > 0) {
+      countText.textContent = `已處理 ${fetched.toLocaleString()} 筆`;
+    } else {
+      countText.textContent = '準備中…';
+    }
+  }
+
+  const pct = Math.max(0, Math.min(100, Math.round(Number(info.percent ?? 0))));
+  const pctText = $('sync-percent-text');
+  if (pctText) pctText.textContent = `${pct}%`;
+
+  const track = $('sync-progress-track');
+  if (track) track.setAttribute('aria-valuenow', String(pct));
+
+  const fill = $('sync-progress-fill');
+  if (fill) {
+    fill.style.width = `${Math.max(2, pct)}%`;
+    fill.classList.toggle('waiting', isWaiting);
+  }
+
+  const msgEl = $('sync-progress-msg');
+  if (msgEl && info.message) {
+    msgEl.textContent = info.message;
+  }
+
+  const quotaEl = $('sync-quota-text');
+  if (quotaEl) {
+    const used = Number(info.usedUnitsInWindow || 0);
+    const max = Number(info.maxUnitsPerMinute || APP_CONFIG.SYNC_MAX_UNITS_PER_MINUTE);
+    quotaEl.textContent = `本分鐘配額：${used.toLocaleString()} / ${max.toLocaleString()} units（安全節流中）`;
+  }
+
+  const resumeNote = $('sync-resume-note');
+  if (resumeNote) {
+    resumeNote.textContent = info.resumed
+      ? '✓ 已從上次斷點續抓，不重頭扣配額'
+      : '已自動分批存檔，中斷可續抓';
+  }
+}
+
+function renderResumeBanner(activeMeta) {
+  const banner = $('resume-checkpoint-banner');
+  if (!banner) return;
+
+  const cp = !state.isMockMode && !state.isSyncing ? activeMeta.syncCheckpoint : null;
+  if (!cp) {
+    banner.hidden = true;
+    return;
+  }
+
+  banner.hidden = false;
+  const completed = Array.isArray(cp.completedIds) ? cp.completedIds.length : 0;
+  const total = cp.mode === 'incremental'
+    ? (Array.isArray(cp.addedIds) ? cp.addedIds.length : 0)
+    : (Array.isArray(cp.collectedIds) ? cp.collectedIds.length : 0);
+
+  $('resume-checkpoint-title').textContent =
+    total > 0
+      ? `上次同步尚未完成（已保留 ${completed.toLocaleString()} / ${total.toLocaleString()} 封進度）`
+      : '上次同步尚未完成（已保留清單分頁進度）';
+  $('resume-checkpoint-desc').textContent =
+    '點右側「從斷點繼續同步」會直接接續未完成的部分，不會重頭抓取也不會重複消耗配額。';
+}
+
 function renderStatusHeader(activeMeta) {
   const online = navigator.onLine;
   const tokenState = getTokenState();
@@ -131,13 +219,21 @@ function renderStatusHeader(activeMeta) {
   const authDot = $('auth-dot');
   const accountEmailText = $('account-email-text');
   const mobileSyncTime = $('mobile-sync-time');
+  const syncLabel = $('btn-sync-label');
 
   if (mockPill) mockPill.hidden = !state.isMockMode;
   if (mockBtn) mockBtn.textContent = state.isMockMode ? '結束模擬' : '模擬預覽';
+  if (syncLabel) {
+    syncLabel.textContent = state.isSyncing
+      ? '同步中…'
+      : !state.isMockMode && activeMeta.syncCheckpoint
+        ? '繼續同步'
+        : '立即同步';
+  }
 
   if (state.isSyncing) {
     statusDot.className = 'status-dot syncing';
-    statusText.textContent = '同步中…';
+    statusText.textContent = '節流同步中…';
   } else if (!online) {
     statusDot.className = 'status-dot offline';
     statusText.textContent = activeMeta.lastSyncAt
@@ -146,6 +242,9 @@ function renderStatusHeader(activeMeta) {
   } else if (state.isMockMode) {
     statusDot.className = 'status-dot online';
     statusText.textContent = '模擬資料預覽中';
+  } else if (activeMeta.syncCheckpoint) {
+    statusDot.className = 'status-dot offline';
+    statusText.textContent = '尚有未完成進度可續抓';
   } else if (activeMeta.lastSyncAt) {
     statusDot.className = 'status-dot online';
     statusText.textContent = `上次更新 ${formatDateTime(activeMeta.lastSyncAt)}`;
@@ -186,18 +285,16 @@ function renderStatusHeader(activeMeta) {
   }
 }
 
-function renderOverview(messages, meta) {
+function renderOverview(messages) {
   const stats = analyzeMessages(messages);
   const hasData = messages.length > 0;
 
   $('overview-empty-banner').hidden = hasData;
 
-  // Sidebar pills
   $('nav-pill-storage').textContent = formatBytes(stats.totalBytes);
   $('nav-pill-risk').textContent = `${stats.riskSummary.totalAlerts} 警示`;
   $('nav-pill-total').textContent = `${stats.totalCount.toLocaleString()} 封`;
 
-  // 4 War-room KPIs
   $('kpi-unread').innerHTML = `${stats.unreadCount.toLocaleString()} <span class="unit">封</span>`;
   $('kpi-unread-sub').textContent = `佔已掃描 ${stats.unreadRatio}%`;
 
@@ -215,7 +312,6 @@ function renderOverview(messages, meta) {
   $('kpi-dormant-count').innerHTML = `${stats.dormantCount.toLocaleString()} <span class="unit">封</span>`;
   $('kpi-dormant-sub').textContent = `超過 1 年 · ${formatBytes(stats.dormantBytes)}`;
 
-  // Storage Top Senders Panel
   $('panel-total-size-badge').textContent = `總計 ${formatBytes(stats.totalBytes)}`;
   const senderContainer = $('sender-bar-list');
   if (stats.topSenders.length === 0) {
@@ -243,7 +339,6 @@ function renderOverview(messages, meta) {
       .join('');
   }
 
-  // Risk & Category Panel
   $('panel-risk-alert-badge').textContent = `${stats.riskSummary.totalAlerts} 警示`;
   $('risk-phishing-count').textContent = stats.riskSummary.phishingCount.toLocaleString();
   $('risk-attach-count').textContent = stats.riskSummary.suspiciousAttachmentCount.toLocaleString();
@@ -257,7 +352,6 @@ function renderOverview(messages, meta) {
     )
     .join('');
 
-  // Message Metadata Preview List (first 30 recent messages)
   $('msg-list-count-badge').textContent = `${stats.totalCount.toLocaleString()} 封`;
   const previewItems = messages.slice(0, 30);
 
@@ -329,7 +423,10 @@ function renderVerifyAndSettings(messages, labels, meta) {
   $('verify-history-id').textContent = meta.historyId || '—';
 
   const modeTag = $('verify-sync-mode-tag');
-  if (meta.lastSyncType === 'incremental') {
+  if (meta.syncCheckpoint && !state.isMockMode) {
+    modeTag.textContent = '待續抓';
+    modeTag.className = 'tag warn';
+  } else if (meta.lastSyncType === 'incremental') {
     modeTag.textContent = '增量同步';
     modeTag.className = 'tag safe';
   } else if (meta.lastSyncType === 'full') {
@@ -372,11 +469,12 @@ function renderVerifyAndSettings(messages, labels, meta) {
     $('diag-delta-summary').textContent = `新增 ${d.addedCount} · 移除快取 ${d.removedFromCacheCount} · 標籤異動 ${d.labelUpdatedCount}`;
   } else if (meta.lastFallbackReason) {
     $('diag-delta-summary').textContent = meta.lastFallbackReason;
+  } else if (meta.lastQuotaUnitsUsed != null) {
+    $('diag-delta-summary').textContent = `上次同步約消耗 ${Number(meta.lastQuotaUnitsUsed).toLocaleString()} quota units`;
   } else {
     $('diag-delta-summary').textContent = '—';
   }
 
-  // Settings view
   $('input-default-client-id').value = APP_CONFIG.DEFAULT_CLIENT_ID;
   $('input-override-client-id').value = getClientIdOverride();
   $('settings-permission-status').textContent = tokenState.isValid
@@ -388,8 +486,24 @@ function renderVerifyAndSettings(messages, labels, meta) {
 function renderAll() {
   const { messages, labels, meta } = getActiveData();
   renderStatusHeader(meta);
-  renderOverview(messages, meta);
+  renderResumeBanner(meta);
+  renderOverview(messages);
   renderVerifyAndSettings(messages, labels, meta);
+}
+
+async function reloadCachedFromDb() {
+  try {
+    const [messages, labels, meta] = await Promise.all([
+      getAllMessages(),
+      getAllLabels(),
+      getAllMeta(),
+    ]);
+    state.messages = messages;
+    state.labels = labels;
+    state.meta = meta;
+  } catch {
+    // Ignore IndexedDB unavailability
+  }
 }
 
 async function handleSync({ forceFull = false } = {}) {
@@ -402,16 +516,23 @@ async function handleSync({ forceFull = false } = {}) {
   state.isSyncing = true;
   state.isMockMode = false;
   $('sync-progress-banner').hidden = false;
+  $('resume-checkpoint-banner').hidden = true;
   $('btn-sync-now').disabled = true;
+  renderSyncProgress({
+    phase: 'auth',
+    stageLabel: '確認唯讀授權',
+    fetched: 0,
+    total: 0,
+    percent: 1,
+    message: '正在確認 Google 唯讀授權（gmail.readonly）…',
+  });
   renderStatusHeader(state.meta);
 
   try {
     const result = await runGmailSync({
       forceFull,
       onProgress: (info) => {
-        if (info?.message) {
-          $('sync-progress-msg').textContent = info.message;
-        }
+        renderSyncProgress(info);
       },
     });
 
@@ -422,8 +543,15 @@ async function handleSync({ forceFull = false } = {}) {
     const modeText = result.meta.lastSyncType === 'incremental' ? '增量同步' : '全量掃描';
     showToast(`${modeText}完成！已快取 ${result.messages.length.toLocaleString()} 封信件中繼資料。`, 'safe');
   } catch (err) {
-    const msg = err?.message || '同步失敗，請確認 Gmail API 已啟用且授權完成。';
-    showToast(msg, 'danger');
+    await reloadCachedFromDb();
+    const hasCheckpoint = Boolean(state.meta.syncCheckpoint);
+    const baseMsg = err?.message || '同步暫時中斷，請稍後再試。';
+    showToast(
+      hasCheckpoint
+        ? `${baseMsg}（已保留已抓進度，稍後點「繼續同步」會直接續抓）`
+        : baseMsg,
+      'danger'
+    );
   } finally {
     state.isSyncing = false;
     $('sync-progress-banner').hidden = true;
@@ -450,7 +578,6 @@ function refreshExportPreview() {
 }
 
 function bindEvents() {
-  // Navigation
   document.querySelectorAll('[data-view]').forEach((btn) => {
     btn.addEventListener('click', () => {
       switchView(btn.dataset.view, btn.dataset.tab || null, btn.dataset.scrollTarget || null);
@@ -476,7 +603,6 @@ function bindEvents() {
     });
   });
 
-  // Theme controls
   document.querySelectorAll('[data-theme-set]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyTheme(btn.dataset.themeSet);
@@ -487,8 +613,8 @@ function bindEvents() {
     cycleThemeMode();
   });
 
-  // Sync & Sign-in
   $('btn-sync-now')?.addEventListener('click', () => handleSync({ forceFull: false }));
+  $('btn-resume-sync')?.addEventListener('click', () => handleSync({ forceFull: false }));
   $('btn-onboarding-signin')?.addEventListener('click', () => handleSync({ forceFull: false }));
   $('btn-account-action')?.addEventListener('click', () => {
     if (getTokenState().isValid) {
@@ -503,7 +629,6 @@ function bindEvents() {
     handleSync({ forceFull: false });
   });
 
-  // Mock preview toggle
   const toggleMock = () => {
     state.isMockMode = !state.isMockMode;
     renderAll();
@@ -525,7 +650,6 @@ function bindEvents() {
     switchView('overview', 'overview');
   });
 
-  // Settings form
   $('client-id-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const val = $('input-override-client-id').value;
@@ -560,7 +684,6 @@ function bindEvents() {
     showToast('已登出 Google 帳號並清空本機所有暫存。', 'safe');
   });
 
-  // Export modal
   $('btn-export-advisor')?.addEventListener('click', openExportModal);
   $('more-export-btn')?.addEventListener('click', openExportModal);
   $('btn-close-export-modal')?.addEventListener('click', () => {
@@ -608,34 +731,42 @@ async function init() {
   initTheme(updateThemeButtons);
   bindEvents();
 
-  // Register Service Worker for standalone PWA
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {
       // Ignore SW errors in restricted preview contexts
     });
   }
 
-  // Load cached IndexedDB data for instant offline viewing
-  try {
-    const [messages, labels, meta] = await Promise.all([
-      getAllMessages(),
-      getAllLabels(),
-      getAllMeta(),
-    ]);
-    state.messages = messages;
-    state.labels = labels;
-    state.meta = meta;
-  } catch {
-    // Proceed with empty state if IndexedDB unavailable
-  }
+  await reloadCachedFromDb();
 
-  // Support URL hash ?demo=1 for non-destructive preview testing
   const params = new URLSearchParams(window.location.search);
-  if (params.get('demo') === '1' && state.messages.length === 0) {
+  const demoParam = params.get('demo');
+  if ((demoParam === '1' || demoParam === 'progress') && state.messages.length === 0) {
     state.isMockMode = true;
   }
 
   renderAll();
+
+  // Optional non-destructive preview of throttled progress + backoff UI (?demo=progress)
+  if (demoParam === 'progress') {
+    $('sync-progress-banner').hidden = false;
+    renderSyncProgress({
+      phase: 'backoff',
+      isWaiting: true,
+      waitType: 'backoff',
+      attempt: 2,
+      maxRetries: APP_CONFIG.SYNC_MAX_RETRIES,
+      remainingSec: 8,
+      stageLabel: '分批讀取信件明細',
+      fetched: 342,
+      total: 1000,
+      percent: 34,
+      usedUnitsInWindow: 1715,
+      maxUnitsPerMinute: APP_CONFIG.SYNC_MAX_UNITS_PER_MINUTE,
+      resumed: true,
+      message: 'Google 限制速度，正在等候 8 秒後自動繼續（第 2 / 6 次重試）…',
+    });
+  }
 }
 
 init();

@@ -6,8 +6,8 @@
  * - 記錄登入與續期時間／次數，供 M1 驗證登入續期實際體感
  */
 
-import { APP_CONFIG, getActiveClientId, isClientIdConfigured } from './config.js?v=20261228a';
-import { getMeta, setMeta } from './db.js?v=20261228a';
+import { APP_CONFIG, getActiveClientId, isClientIdConfigured } from './config.js?v=20261228b';
+import { getMeta, setMeta } from './db.js?v=20261228b';
 
 let tokenClient = null;
 let initializedClientId = null;

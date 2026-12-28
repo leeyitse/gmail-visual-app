@@ -1,24 +1,25 @@
 /**
- * Service Worker — Gmail 視覺化管理 PWA (M1)
+ * Service Worker — Gmail 視覺化管理 PWA (M1 v2: Quota-Throttled & Resumable Sync)
  * Network-first for same-origin app shell (fresh updates online, offline fallback).
  * Network-only for Google APIs / OAuth so credentials and email data never enter SW cache.
  */
 
-const CACHE_NAME = 'gmail-visual-pwa-m1-v1';
+const CACHE_NAME = 'gmail-visual-pwa-m1-v2';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=20261228a',
-  './js/config.js?v=20261228a',
-  './js/theme.js?v=20261228a',
-  './js/db.js?v=20261228a',
-  './js/auth.js?v=20261228a',
-  './js/gmail-parser.js?v=20261228a',
-  './js/analyzer.js?v=20261228a',
-  './js/sync.js?v=20261228a',
-  './js/mock-data.js?v=20261228a',
-  './js/app.js?v=20261228a',
+  './css/styles.css?v=20261228b',
+  './js/config.js?v=20261228b',
+  './js/theme.js?v=20261228b',
+  './js/db.js?v=20261228b',
+  './js/auth.js?v=20261228b',
+  './js/gmail-parser.js?v=20261228b',
+  './js/rate-limiter.js?v=20261228b',
+  './js/analyzer.js?v=20261228b',
+  './js/sync.js?v=20261228b',
+  './js/mock-data.js?v=20261228b',
+  './js/app.js?v=20261228b',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',

@@ -17,7 +17,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=20261228a" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261228b" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -182,14 +182,35 @@
 
       <!-- Main Area -->
       <main class="main-content">
-        <!-- Sync Progress Banner -->
-        <div class="banner banner-info" id="sync-progress-banner" hidden>
-          <div style="flex: 1;">
-            <div class="banner-title" id="sync-progress-title">正在同步 Gmail 信件中繼資料…</div>
-            <p class="banner-desc" id="sync-progress-msg">僅使用唯讀連線取得信件標題、寄件者與附件大小…</p>
-            <div class="progress-bar-track">
-              <div class="progress-bar-fill indeterminate"></div>
+        <!-- Sync Progress & Backoff Status Banner -->
+        <div class="banner banner-info" id="sync-progress-banner" hidden aria-live="polite">
+          <div class="sync-progress-box">
+            <div class="sync-progress-header">
+              <div class="sync-progress-meta">
+                <span class="tag accent" id="sync-stage-badge">準備同步</span>
+                <span class="tabular" id="sync-count-text">0 / 0 封</span>
+              </div>
+              <span class="sync-progress-pct tabular" id="sync-percent-text">0%</span>
             </div>
+            <p class="sync-progress-msg-text" id="sync-progress-msg">僅使用唯讀連線取得信件標題、寄件者與附件大小…</p>
+            <div class="progress-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="sync-progress-track">
+              <div class="progress-bar-fill" id="sync-progress-fill" style="width: 0%;"></div>
+            </div>
+            <div class="sync-progress-subrow">
+              <span id="sync-quota-text" class="tabular">配額節流保護中（上限 9,000 units/分鐘）</span>
+              <span id="sync-resume-note">已自動分批存檔，中斷可續抓</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pending Resume Checkpoint Banner (Shown if previous sync was interrupted) -->
+        <div class="banner banner-warn" id="resume-checkpoint-banner" hidden>
+          <div>
+            <div class="banner-title" id="resume-checkpoint-title">上次同步尚未完成，已自動保留已抓進度</div>
+            <p class="banner-desc" id="resume-checkpoint-desc">點「從斷點繼續同步」會直接接續剩餘信件，不會重頭抓也不會重複扣配額。</p>
+          </div>
+          <div class="banner-actions">
+            <button class="btn btn-primary btn-sm" id="btn-resume-sync" type="button">從斷點繼續同步</button>
           </div>
         </div>
 
@@ -673,6 +694,6 @@
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261228a"></script>
+  <script type="module" src="./js/app.js?v=20261228b"></script>
 </body>
 </html>
