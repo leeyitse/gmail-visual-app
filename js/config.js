@@ -7,7 +7,7 @@
  * - Client ID 預填於此設定檔，並提供設定頁本機覆寫
  */
 
-export const ASSET_VERSION = '20261228c';
+export const ASSET_VERSION = '20261228d';
 
 export const APP_CONFIG = Object.freeze({
   APP_NAME: 'Gmail 視覺化管理',

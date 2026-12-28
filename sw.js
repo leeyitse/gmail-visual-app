@@ -4,23 +4,23 @@
  * Network-only for Google APIs / OAuth so credentials and email data never enter SW cache.
  */
 
-const CACHE_NAME = 'gmail-visual-pwa-m2-v3';
+const CACHE_NAME = 'gmail-visual-pwa-m2-v4';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=20261228c',
-  './css/visual-dashboard.css?v=20261228c',
-  './js/config.js?v=20261228c',
-  './js/theme.js?v=20261228c',
-  './js/db.js?v=20261228c',
-  './js/auth.js?v=20261228c',
-  './js/gmail-parser.js?v=20261228c',
-  './js/rate-limiter.js?v=20261228c',
-  './js/analyzer.js?v=20261228c',
-  './js/sync.js?v=20261228c',
-  './js/mock-data.js?v=20261228c',
-  './js/app.js?v=20261228c',
+  './css/styles.css?v=20261228d',
+  './css/visual-dashboard.css?v=20261228d',
+  './js/config.js?v=20261228d',
+  './js/theme.js?v=20261228d',
+  './js/db.js?v=20261228d',
+  './js/auth.js?v=20261228d',
+  './js/gmail-parser.js?v=20261228d',
+  './js/rate-limiter.js?v=20261228d',
+  './js/analyzer.js?v=20261228d',
+  './js/sync.js?v=20261228d',
+  './js/mock-data.js?v=20261228d',
+  './js/app.js?v=20261228d',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',

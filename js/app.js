@@ -6,16 +6,16 @@ import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228c';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228c';
+} from './config.js?v=20261228d';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228d';
 import {
   clearAllCache,
   getAllLabels,
   getAllMessages,
   getAllMeta,
-} from './db.js?v=20261228c';
-import { getTokenState, revokeToken } from './auth.js?v=20261228c';
-import { runGmailSync } from './sync.js?v=20261228c';
+} from './db.js?v=20261228d';
+import { getTokenState, revokeToken } from './auth.js?v=20261228d';
+import { runGmailSync } from './sync.js?v=20261228d';
 import {
   analyzeMessages,
   buildTreemapGroups,
@@ -24,8 +24,8 @@ import {
   formatBytes,
   formatDateTime,
   generateExportSummary,
-} from './analyzer.js?v=20261228c';
-import { createMockGmailDataset } from './mock-data.js?v=20261228c';
+} from './analyzer.js?v=20261228d';
+import { createMockGmailDataset } from './mock-data.js?v=20261228d';
 
 const state = {
   messages: [],
@@ -346,7 +346,7 @@ function renderTreemap(messages, stats) {
     const col3 = groups.slice(3, 6);
     const cols = [col1, col2, col3].filter((c) => c.length > 0);
 
-    const colWeights = cols.map((c) => Math.max(24, c.reduce((s, item) => s + item.pct, 0)));
+    const colWeights = cols.map((c) => Math.min(44, Math.max(28, c.reduce((s, item) => s + item.pct, 0))));
     stage.style.gridTemplateColumns = window.innerWidth <= 960
       ? '1fr'
       : colWeights.map((w) => `minmax(0, ${w}fr)`).join(' ');
