@@ -1,33 +1,32 @@
 /**
- * Application Configuration — Gmail 視覺化管理 App (Milestone 2: Strictly Read-Only Visualization)
+ * Application Configuration — Gmail 視覺化管理 App (Milestone 3: Safe Modify + Undo)
  *
  * 權限原則：
- * - M2 仍嚴格唯讀：只申請 gmail.readonly，僅使用 HTTP GET 查詢 Gmail API v1
- * - 永遠不開寄信權限、永遠不開完整刪除權限
- * - Client ID 預填於此設定檔，並提供設定頁本機覆寫
+ * - 預設唯讀：gmail.readonly（同步、視覺化、篩選照常運作）
+ * - 整理升級：最高僅到 gmail.modify（封存、移到垃圾桶、加標籤），不同意時唯讀照常
+ * - 永遠不開寄信權限、永遠不開永久刪除權限或完整存取權限
  */
 
-export const ASSET_VERSION = '20261228d';
+export const ASSET_VERSION = '20261228e';
 
 export const APP_CONFIG = Object.freeze({
   APP_NAME: 'Gmail 視覺化管理',
-  MILESTONE: 'M2',
-  VERSION: '1.2.0-m2',
+  MILESTONE: 'M3',
+  VERSION: '1.3.0-m3',
 
-  /**
-   * 預填 Google Cloud OAuth 2.0 Web Client ID（與 drive-visual-app 同專案來源網域）。
-   */
   DEFAULT_CLIENT_ID: '141719657874-778u71flv1uvd8vhqhovi4h6oftr6b8q.apps.googleusercontent.com',
 
   /**
-   * Milestone 2 仍嚴格鎖定唯讀權限（絕不申請寄信或永久刪除權限）。
+   * 預設唯讀權限與 M3 最高整理權限（僅限此兩者，絕不申請寄信或永久刪除權限）。
    */
   OAUTH_SCOPE: 'https://www.googleapis.com/auth/gmail.readonly',
+  OAUTH_SCOPE_READONLY: 'https://www.googleapis.com/auth/gmail.readonly',
+  OAUTH_SCOPE_MODIFY: 'https://www.googleapis.com/auth/gmail.modify',
 
   GMAIL_API_BASE: 'https://gmail.googleapis.com/gmail/v1/users/me',
   DEFAULT_MAX_SCAN_MESSAGES: 1000,
 
-  // M2 校正後平穩節流參數（避免突發撞限速與長時間退避停滯）
+  // 維持 M2 校正後平穩節流參數（不退步）
   SYNC_MAX_UNITS_PER_MINUTE: 2000,
   SYNC_CHECKPOINT_BATCH_SIZE: 10,
   SYNC_MAX_CONCURRENCY: 2,

@@ -217,6 +217,20 @@ export async function getAllMeta() {
   });
 }
 
+export async function addHistoryEntry(entry) {
+  const db = await openHistoryDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_HISTORY, 'readwrite');
+    tx.objectStore(STORE_HISTORY).put(entry);
+    tx.oncomplete = () => resolve(entry);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function updateHistoryEntry(entry) {
+  return addHistoryEntry(entry);
+}
+
 export async function getAllHistory() {
   const db = await openHistoryDb();
   return new Promise((resolve, reject) => {
@@ -229,6 +243,21 @@ export async function getAllHistory() {
     };
     req.onerror = () => reject(req.error);
   });
+}
+
+/**
+ * Estimates the local IndexedDB cache byte footprint (UTF-8 encoded JSON size of cached records).
+ */
+export function estimateCacheBytes(messages = [], labels = [], meta = {}, history = []) {
+  try {
+    const payload = JSON.stringify({ messages, labels, meta, history });
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(payload).length;
+    }
+    return payload.length;
+  } catch {
+    return 0;
+  }
 }
 
 /**

@@ -4,7 +4,7 @@
  * 僅於使用者主動切換「模擬資料預覽」時顯示，絕不寫入真實 IndexedDB 快取。
  */
 
-import { normalizeGmailMessage } from './gmail-parser.js?v=20261228d';
+import { normalizeGmailMessage } from './gmail-parser.js?v=20261228e';
 
 function makeRaw({
   id,

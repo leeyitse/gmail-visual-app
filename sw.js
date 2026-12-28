@@ -1,26 +1,27 @@
 /**
- * Service Worker — Gmail 視覺化管理 PWA (M2 v3: Visual Dashboard & Calibrated Sync)
- * Network-first for same-origin app shell (fresh updates online, offline fallback).
- * Network-only for Google APIs / OAuth so credentials and email data never enter SW cache.
+ * Service Worker — Gmail 視覺化管理 PWA (M3 v5: 3-Place Filters, Original Links & Safe Modify)
  */
 
-const CACHE_NAME = 'gmail-visual-pwa-m2-v4';
+const CACHE_NAME = 'gmail-visual-pwa-m3-v5';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=20261228d',
-  './css/visual-dashboard.css?v=20261228d',
-  './js/config.js?v=20261228d',
-  './js/theme.js?v=20261228d',
-  './js/db.js?v=20261228d',
-  './js/auth.js?v=20261228d',
-  './js/gmail-parser.js?v=20261228d',
-  './js/rate-limiter.js?v=20261228d',
-  './js/analyzer.js?v=20261228d',
-  './js/sync.js?v=20261228d',
-  './js/mock-data.js?v=20261228d',
-  './js/app.js?v=20261228d',
+  './css/styles.css?v=20261228e',
+  './css/visual-dashboard.css?v=20261228e',
+  './js/config.js?v=20261228e',
+  './js/theme.js?v=20261228e',
+  './js/db.js?v=20261228e',
+  './js/auth.js?v=20261228e',
+  './js/gmail-parser.js?v=20261228e',
+  './js/gmail-links.js?v=20261228e',
+  './js/saved-filters.js?v=20261228e',
+  './js/rate-limiter.js?v=20261228e',
+  './js/analyzer.js?v=20261228e',
+  './js/m3-actions.js?v=20261228e',
+  './js/sync.js?v=20261228e',
+  './js/mock-data.js?v=20261228e',
+  './js/app.js?v=20261228e',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -56,7 +57,6 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache Google API / OAuth traffic in Service Worker
   if (
     url.hostname.includes('googleapis.com') ||
     url.hostname.includes('accounts.google.com') ||

@@ -30,6 +30,16 @@ import {
   THROTTLE_DEFAULTS,
 } from '../js/rate-limiter.js';
 import { runGmailSyncCore } from '../js/sync.js';
+import { buildGmailOriginalLink } from '../js/gmail-links.js';
+import { addSavedFilter, loadSavedFilters, removeSavedFilter } from '../js/saved-filters.js';
+import {
+  applyLocalActionToMessages,
+  buildSafetyGateSummary,
+  executeBatchActionCore,
+  M3_ACTION_TYPES,
+  undoHistoryEntryCore,
+} from '../js/m3-actions.js';
+import { estimateCacheBytes } from '../js/db.js';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
@@ -459,4 +469,126 @@ test('filterMessages combines 4 axes + search + drilldown and emits removable ch
   });
   assert.equal(res2.totalCount, 1);
   assert.equal(res2.activeChips.length, 2);
+});
+
+// ============================================================================
+// M3 Tests: Original Gmail Links, Saved Filters, Safety Gate, Modify & Undo
+// ============================================================================
+
+test('buildGmailOriginalLink builds multi-account authuser deep link and handles invalid/mock gracefully', () => {
+  const okRes = buildGmailOriginalLink(
+    { id: '18f123abc', threadId: '18f123abc' },
+    'nelson.test@gmail.com',
+    { isMock: false }
+  );
+  assert.equal(okRes.ok, true);
+  assert.equal(
+    okRes.url,
+    'https://mail.google.com/mail/u/?authuser=nelson.test%40gmail.com#all/18f123abc'
+  );
+
+  const mockRes = buildGmailOriginalLink({ id: 'mock-001', threadId: 'th-mock-001' }, 'demo@gmail.com', { isMock: true });
+  assert.equal(mockRes.ok, false);
+  assert.ok(mockRes.reason.includes('模擬資料'));
+
+  const missingAcc = buildGmailOriginalLink({ id: '18f123abc' }, '', { isMock: false });
+  assert.equal(missingAcc.ok, false);
+  assert.ok(missingAcc.reason.includes('帳號'));
+});
+
+test('saved-filters supports add, persist, load, and delete with validation', () => {
+  const mem = new Map();
+  const fakeStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+
+  const initial = loadSavedFilters(fakeStorage);
+  assert.ok(initial.length >= 2);
+
+  assert.throws(() => addSavedFilter(initial, '', { status: 'unread' }, fakeStorage), /名稱/);
+  assert.throws(() => addSavedFilter(initial, '空條件', { status: 'all' }, fakeStorage), /至少一個/);
+
+  const { item, list } = addSavedFilter(initial, '未讀大附件測試', { status: 'unread', size: 'gt_5mb' }, fakeStorage);
+  assert.equal(list[0].name, '未讀大附件測試');
+  assert.equal(loadSavedFilters(fakeStorage)[0].id, item.id);
+
+  const afterDel = removeSavedFilter(list, item.id, fakeStorage);
+  assert.equal(afterDel.some((x) => x.id === item.id), false);
+});
+
+test('M3 Safety Gate, batch archive/trash/label, and one-click Undo work with zero delete calls', async () => {
+  const { messages } = createMockGmailDataset();
+  const targets = messages.slice(0, 2);
+
+  // 1. Safety Gate Summary
+  const gate = buildSafetyGateSummary(M3_ACTION_TYPES.TRASH, targets);
+  assert.equal(gate.count, 2);
+  assert.ok(gate.totalBytes > 0);
+  assert.ok(gate.topSenders.length >= 1);
+  assert.ok(gate.scopeDescription.includes('垃圾桶'));
+
+  // 2. Execute Trash -> calls ONLY /trash (never delete) + local removal + Undo calls /untrash + restores
+  const apiCalls = [];
+  const fakeApiPost = async (apiPath, body) => {
+    apiCalls.push({ apiPath, body });
+    return {};
+  };
+  const fastLimiter = new QuotaRateLimiter({ baseIntervalMs: 0, sleepFn: async () => {} });
+
+  const trashEntry = await executeBatchActionCore({
+    actionType: M3_ACTION_TYPES.TRASH,
+    messages: targets,
+    apiPost: fakeApiPost,
+    limiter: fastLimiter,
+    sleepFn: async () => {},
+    isSimulation: false,
+  });
+
+  assert.deepEqual(
+    apiCalls.map((c) => c.apiPath),
+    [`/messages/${targets[0].id}/trash`, `/messages/${targets[1].id}/trash`]
+  );
+
+  const afterTrash = applyLocalActionToMessages(messages, trashEntry, { isUndo: false });
+  assert.equal(afterTrash.length, messages.length - 2);
+
+  const undoneTrash = await undoHistoryEntryCore({
+    entry: trashEntry,
+    apiPost: fakeApiPost,
+    limiter: fastLimiter,
+    sleepFn: async () => {},
+  });
+  assert.equal(undoneTrash.undone, true);
+  assert.ok(apiCalls.some((c) => c.apiPath === `/messages/${targets[0].id}/untrash`));
+
+  const afterUndo = applyLocalActionToMessages(afterTrash, undoneTrash, { isUndo: true });
+  assert.equal(afterUndo.length, messages.length);
+
+  // 3. Archive & Add Label use /messages/batchModify
+  apiCalls.length = 0;
+  const archiveEntry = await executeBatchActionCore({
+    actionType: M3_ACTION_TYPES.ARCHIVE,
+    messages: targets,
+    apiPost: fakeApiPost,
+    limiter: fastLimiter,
+    sleepFn: async () => {},
+    isSimulation: false,
+  });
+  assert.equal(apiCalls[0].apiPath, '/messages/batchModify');
+  assert.deepEqual(apiCalls[0].body.removeLabelIds, ['INBOX']);
+
+  await undoHistoryEntryCore({
+    entry: archiveEntry,
+    apiPost: fakeApiPost,
+    limiter: fastLimiter,
+    sleepFn: async () => {},
+  });
+  assert.deepEqual(apiCalls[1].body.addLabelIds, ['INBOX']);
+});
+
+test('estimateCacheBytes computes non-zero local IndexedDB cache footprint for Settings display', () => {
+  const { messages, labels, meta } = createMockGmailDataset();
+  const bytes = estimateCacheBytes(messages, labels, meta, []);
+  assert.ok(bytes > 2000);
 });

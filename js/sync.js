@@ -12,8 +12,8 @@
  * - 全量與 historyId 增量同步皆保留 IndexedDB 斷點，全部完成才更新 historyId
  */
 
-import { APP_CONFIG } from './config.js?v=20261228d';
-import { ensureAccessToken } from './auth.js?v=20261228d';
+import { APP_CONFIG } from './config.js?v=20261228e';
+import { ensureAccessToken } from './auth.js?v=20261228e';
 import {
   getAllMeta,
   getAllMessages,
@@ -22,15 +22,15 @@ import {
   replaceAllMessages,
   setMeta,
   setMetaBatch,
-} from './db.js?v=20261228d';
-import { applyHistoryDelta, normalizeGmailMessage } from './gmail-parser.js?v=20261228d';
+} from './db.js?v=20261228e';
+import { applyHistoryDelta, normalizeGmailMessage } from './gmail-parser.js?v=20261228e';
 import {
   defaultSleep,
   executeWithRetryAndThrottle,
   GMAIL_QUOTA_COSTS,
   QuotaRateLimiter,
   THROTTLE_DEFAULTS,
-} from './rate-limiter.js?v=20261228d';
+} from './rate-limiter.js?v=20261228e';
 
 const MESSAGE_PARTIAL_FIELDS =
   'id,threadId,labelIds,snippet,sizeEstimate,internalDate,' +

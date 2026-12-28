@@ -1,21 +1,32 @@
 /**
- * Gmail 視覺化管理 App — Main Controller (Milestone 2: Strictly Read-Only Visualization)
+ * Gmail 視覺化管理 App — Main Controller (Milestone 3: 3-Place Filters, Original Links & Safe Modify + Undo)
  */
 
 import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228d';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228d';
+} from './config.js?v=20261228e';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228e';
 import {
+  addHistoryEntry,
   clearAllCache,
+  estimateCacheBytes,
+  getAllHistory,
   getAllLabels,
   getAllMessages,
   getAllMeta,
-} from './db.js?v=20261228d';
-import { getTokenState, revokeToken } from './auth.js?v=20261228d';
-import { runGmailSync } from './sync.js?v=20261228d';
+  replaceAllMessages,
+  updateHistoryEntry,
+} from './db.js?v=20261228e';
+import {
+  ensureAccessToken,
+  getTokenState,
+  requestModifyUpgrade,
+  revokeToken,
+  scopeIncludesModify,
+} from './auth.js?v=20261228e';
+import { runGmailSync } from './sync.js?v=20261228e';
 import {
   analyzeMessages,
   buildTreemapGroups,
@@ -24,31 +35,44 @@ import {
   formatBytes,
   formatDateTime,
   generateExportSummary,
-} from './analyzer.js?v=20261228d';
-import { createMockGmailDataset } from './mock-data.js?v=20261228d';
+} from './analyzer.js?v=20261228e';
+import { buildGmailOriginalLink } from './gmail-links.js?v=20261228e';
+import {
+  addSavedFilter,
+  hasAnyActiveFilter,
+  loadSavedFilters,
+  removeSavedFilter,
+  sanitizeFilterSnapshot,
+} from './saved-filters.js?v=20261228e';
+import {
+  applyLocalActionToMessages,
+  buildSafetyGateSummary,
+  executeBatchActionCore,
+  gmailPostJson,
+  M3_ACTION_TYPES,
+  undoHistoryEntryCore,
+} from './m3-actions.js?v=20261228e';
+import { createMockGmailDataset } from './mock-data.js?v=20261228e';
 
 const state = {
   messages: [],
   labels: [],
   meta: {},
+  history: [],
+  mockDataset: null,
+  mockHistory: [],
   isMockMode: false,
   isSyncing: false,
+  isActing: false,
+  m3BannerDismissed: false,
   activeView: 'overview',
   mobileTab: 'overview',
   exportFormat: 'markdown',
-  treemapMode: 'sender', // 'sender' | 'category'
-  filters: {
-    query: '',
-    status: 'all',
-    type: 'all',
-    time: 'all',
-    size: 'all',
-    senderEmail: '',
-    senderLabel: '',
-    riskKind: '',
-    year: null,
-  },
+  treemapMode: 'sender',
+  savedFilters: [],
+  filters: sanitizeFilterSnapshot({}),
   selectedIds: new Set(),
+  pendingGate: null, // { actionType, messages }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -71,17 +95,26 @@ function showToast(message, variant = 'safe') {
   container.appendChild(el);
   setTimeout(() => {
     el.remove();
-  }, 4500);
+  }, 4600);
 }
 
 function getActiveData() {
   if (state.isMockMode) {
-    return createMockGmailDataset();
+    if (!state.mockDataset) {
+      state.mockDataset = createMockGmailDataset();
+    }
+    return {
+      messages: state.mockDataset.messages,
+      labels: state.mockDataset.labels,
+      meta: state.mockDataset.meta,
+      history: state.mockHistory,
+    };
   }
   return {
     messages: state.messages,
     labels: state.labels,
     meta: state.meta,
+    history: state.history,
   };
 }
 
@@ -136,31 +169,30 @@ function switchView(viewName, mobileTab = null, scrollTargetId = null) {
 
 function syncFilterInputsFromState() {
   const f = state.filters;
+  // Desktop inline selects
   if ($('filter-search-input')) $('filter-search-input').value = f.query;
   if ($('filter-status')) $('filter-status').value = f.status;
   if ($('filter-type')) $('filter-type').value = f.type;
   if ($('filter-time')) $('filter-time').value = f.time;
   if ($('filter-size')) $('filter-size').value = f.size;
+
+  // Mobile drawer selects (shared state)
+  if ($('drawer-filter-status')) $('drawer-filter-status').value = f.status;
+  if ($('drawer-filter-type')) $('drawer-filter-type').value = f.type;
+  if ($('drawer-filter-time')) $('drawer-filter-time').value = f.time;
+  if ($('drawer-filter-size')) $('drawer-filter-size').value = f.size;
 }
 
 function resetAllFilters() {
-  state.filters = {
-    query: '',
-    status: 'all',
-    type: 'all',
-    time: 'all',
-    size: 'all',
-    senderEmail: '',
-    senderLabel: '',
-    riskKind: '',
-    year: null,
-  };
+  state.filters = sanitizeFilterSnapshot({});
   syncFilterInputsFromState();
   renderAll();
 }
 
-function jumpToMessageListWithFilters(patch) {
-  state.filters = { ...state.filters, ...patch };
+function jumpToMessageListWithFilters(patch, { replace = false } = {}) {
+  state.filters = replace
+    ? sanitizeFilterSnapshot(patch)
+    : sanitizeFilterSnapshot({ ...state.filters, ...patch });
   syncFilterInputsFromState();
   switchView('overview', 'cleanup', 'section-messages');
   renderAll();
@@ -250,6 +282,15 @@ function renderResumeBanner(activeMeta) {
       : '上次同步尚未完成（已保留清單分頁進度）';
 }
 
+function renderM3UpgradeBanner(activeMeta) {
+  const banner = $('m3-upgrade-banner');
+  if (!banner) return;
+  const tokenState = getTokenState();
+  const hasSavedRealSync = !state.isMockMode && Boolean(activeMeta.lastSyncAt);
+  const alreadyHasModify = tokenState.hasModify || scopeIncludesModify(activeMeta.lastGrantedScope);
+  banner.hidden = state.m3BannerDismissed || !hasSavedRealSync || alreadyHasModify;
+}
+
 function renderStatusHeader(activeMeta) {
   const online = navigator.onLine;
   const tokenState = getTokenState();
@@ -328,6 +369,28 @@ function renderStatusHeader(activeMeta) {
   }
 }
 
+function renderSavedFilters() {
+  const buildHtml = (list) => {
+    if (!list || list.length === 0) {
+      return '<span class="card-subtitle" style="margin: 0;">尚未儲存常用篩選</span>';
+    }
+    return list
+      .map(
+        (item) => `
+        <span class="saved-filter-pill">
+          <button class="saved-filter-apply" type="button" data-apply-saved-filter="${escapeHtml(item.id)}">${escapeHtml(item.name)}</button>
+          <button class="saved-filter-del" type="button" data-delete-saved-filter="${escapeHtml(item.id)}" aria-label="刪除常用篩選 ${escapeHtml(item.name)}">×</button>
+        </span>
+      `
+      )
+      .join('');
+  };
+
+  const html = buildHtml(state.savedFilters);
+  if ($('saved-filters-list')) $('saved-filters-list').innerHTML = html;
+  if ($('drawer-saved-filters-list')) $('drawer-saved-filters-list').innerHTML = html;
+}
+
 function renderTreemap(messages, stats) {
   $('panel-total-size-badge').textContent = `總計 ${formatBytes(stats.totalBytes)}`;
   const stage = $('treemap-stage');
@@ -382,7 +445,6 @@ function renderTreemap(messages, stats) {
       .join('');
   }
 
-  // Render Equal-Width Aligned Category Grid (Nelson Requirement)
   const catGrid = $('category-equal-grid');
   if (stats.categories.length === 0) {
     catGrid.innerHTML = '<div class="card-subtitle">尚無分類統計。</div>';
@@ -526,10 +588,48 @@ function renderDormantYearChart(stats) {
     .join('');
 }
 
-function renderFilteredMessageList(messages) {
-  const { filtered, totalCount, totalBytes, activeChips } = filterMessages(messages, state.filters);
+function buildSubjectLinkHtml(m, accountEmail) {
+  const linkInfo = buildGmailOriginalLink(m, accountEmail, { isMock: state.isMockMode });
+  const unreadClass = m.isUnread ? 'unread' : '';
+  if (linkInfo.ok) {
+    return `
+      <a
+        class="msg-subject-link msg-subject ${unreadClass}"
+        href="${escapeHtml(linkInfo.url)}"
+        target="_blank"
+        rel="noopener noreferrer"
+        data-open-original="${escapeHtml(m.id)}"
+        title="在新分頁開啟 Gmail 原信（帳號：${escapeHtml(accountEmail)}）"
+      >
+        <span>${escapeHtml(m.subject)}</span>
+        <span class="msg-ext-icon" aria-hidden="true">↗</span>
+      </a>
+    `;
+  }
+  return `
+    <a
+      class="msg-subject-link msg-subject ${unreadClass}"
+      href="#open-original"
+      data-open-original-invalid="${escapeHtml(linkInfo.reason)}"
+      title="${escapeHtml(linkInfo.reason)}"
+    >
+      <span>${escapeHtml(m.subject)}</span>
+      <span class="msg-ext-icon" aria-hidden="true">↗</span>
+    </a>
+  `;
+}
 
-  $('msg-list-count-badge').textContent = `符合 ${totalCount.toLocaleString()} 封 · ${formatBytes(totalBytes)}`;
+function renderFilteredMessageList(messages, meta) {
+  const { filtered, totalCount, totalBytes, activeChips } = filterMessages(messages, state.filters);
+  const accountEmail = meta.profile?.emailAddress || '';
+
+  $('msg-list-count-badge').textContent = `符合 ${totalCount.toLocaleString()} 封，共 ${formatBytes(totalBytes)}`;
+  if ($('mobile-filter-badge')) {
+    $('mobile-filter-badge').textContent = activeChips.length > 0 ? `(${activeChips.length})` : '';
+  }
+  if ($('btn-drawer-apply')) {
+    $('btn-drawer-apply').textContent = `套用（符合 ${totalCount.toLocaleString()} 封）`;
+  }
 
   // Active Filter Chips
   const chipsRow = $('active-filter-chips');
@@ -552,13 +652,11 @@ function renderFilteredMessageList(messages) {
 
   const allMatchedSelected =
     filtered.length > 0 && filtered.every((m) => state.selectedIds.has(m.id));
-  const selectAllBtn = $('btn-select-all-matched');
-  if (selectAllBtn) {
-    selectAllBtn.textContent = allMatchedSelected ? '取消全選結果' : `全選符合結果（${totalCount}）`;
+  if ($('btn-select-all-matched')) {
+    $('btn-select-all-matched').textContent = allMatchedSelected ? '取消全選結果' : `全選符合結果（${totalCount}）`;
   }
-  const headerChk = $('chk-table-header-all');
-  if (headerChk) {
-    headerChk.checked = allMatchedSelected;
+  if ($('chk-table-header-all')) {
+    $('chk-table-header-all').checked = allMatchedSelected;
   }
 
   const previewItems = filtered.slice(0, 60);
@@ -574,6 +672,7 @@ function renderFilteredMessageList(messages) {
       const tags = [];
       if (m.isUnread) tags.push('<span class="tag accent">未讀</span>');
       if (m.isStarred) tags.push('<span class="tag warn">★ 星號</span>');
+      if (!m.labelIds?.includes('INBOX')) tags.push('<span class="tag">已封存</span>');
       if (m.riskLevel === 'phishing') tags.push('<span class="tag danger">疑似釣魚</span>');
       else if (m.riskLevel === 'suspicious_attachment') tags.push('<span class="tag warn">可疑附件</span>');
       else if (m.category === 'promotions') tags.push('<span class="tag">促銷</span>');
@@ -593,7 +692,7 @@ function renderFilteredMessageList(messages) {
               <div style="font-size: 12px; color: var(--text-muted);">${escapeHtml(m.senderEmail)}</div>
             </td>
             <td>
-              <div class="msg-subject ${m.isUnread ? 'unread' : ''}">${escapeHtml(m.subject)}</div>
+              ${buildSubjectLinkHtml(m, accountEmail)}
               <div class="msg-snippet">${escapeHtml(m.snippet)}</div>
             </td>
             <td><div style="display: flex; gap: 5px; flex-wrap: wrap;">${buildStatusTags(m)}</div></td>
@@ -604,7 +703,6 @@ function renderFilteredMessageList(messages) {
       })
       .join('');
 
-    // Mobile 3-line stacked cards
     mobileList.innerHTML = previewItems
       .map((m) => {
         const checked = state.selectedIds.has(m.id) ? 'checked' : '';
@@ -612,7 +710,7 @@ function renderFilteredMessageList(messages) {
           <article class="msg-mobile-item">
             <div class="msg-mobile-line1-row">
               <input class="msg-checkbox" type="checkbox" data-msg-select="${escapeHtml(m.id)}" ${checked} aria-label="選取信件" style="margin-top: 2px;" />
-              <div class="msg-mobile-line1">${escapeHtml(m.subject)}</div>
+              <div class="msg-mobile-line1" style="min-width: 0; flex: 1;">${buildSubjectLinkHtml(m, accountEmail)}</div>
             </div>
             <div class="msg-mobile-line2">
               <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(m.senderName)}</span>
@@ -628,7 +726,6 @@ function renderFilteredMessageList(messages) {
       .join('');
   }
 
-  // Selection Summary Bar (M2 Read-Only)
   const selectedMessages = messages.filter((m) => state.selectedIds.has(m.id));
   const selBar = $('selection-summary-bar');
   if (selectedMessages.length === 0) {
@@ -637,10 +734,55 @@ function renderFilteredMessageList(messages) {
     selBar.hidden = false;
     const selBytes = selectedMessages.reduce((s, m) => s + Math.max(0, Number(m.sizeEstimate || 0)), 0);
     $('selection-summary-text').textContent = `已選取 ${selectedMessages.length.toLocaleString()} 封信件 · 合計 ${formatBytes(selBytes)}`;
+    $('selection-action-note').textContent = state.isMockMode
+      ? '模擬預覽模式：可安全測試安全閘門確認與一鍵復原，不會觸碰任何真實信件。'
+      : '任何整理前都會先開安全閘門列清單確認，只進垃圾桶不永久刪除，並支援一鍵復原。';
   }
 }
 
-function renderOverview(messages) {
+function renderHistoryView(history) {
+  $('nav-pill-history').textContent = `${history.length} 筆`;
+  const container = $('history-list');
+  if (!container) return;
+
+  if (!history || history.length === 0) {
+    container.innerHTML =
+      '<p class="card-subtitle">尚無整理紀錄。於信件清單勾選信件並透過安全閘門確認後，紀錄會顯示於此。</p>';
+    return;
+  }
+
+  container.innerHTML = history
+    .map((entry) => {
+      const sendersText = (entry.topSenders || [])
+        .map((s) => `${s.name} (${s.count})`)
+        .join('、');
+      const simTag = entry.isSimulation ? '<span class="tag warn">模擬演練</span>' : '';
+      const labelTag = entry.labelName ? `<span class="tag accent">標籤：${escapeHtml(entry.labelName)}</span>` : '';
+      const statusBtn = entry.undone
+        ? `<span class="tag safe">✓ 已復原（${formatDateTime(entry.undoneAt)}）</span>`
+        : `<button class="btn btn-primary btn-sm" type="button" data-undo-history="${escapeHtml(entry.id)}">一鍵復原</button>`;
+
+      return `
+        <article class="history-card ${entry.undone ? 'undone' : ''}">
+          <div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <strong>${escapeHtml(entry.actionTitle)}</strong>
+              <span class="tag tabular">${entry.count} 封 · ${formatBytes(entry.totalBytes)}</span>
+              ${labelTag}
+              ${simTag}
+            </div>
+            <div class="history-meta">
+              執行時間：${formatDateTime(entry.createdAt)}${sendersText ? ` · 主要寄件者：${escapeHtml(sendersText)}` : ''}
+            </div>
+          </div>
+          <div>${statusBtn}</div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+function renderOverview(messages, meta) {
   const stats = analyzeMessages(messages);
   $('overview-empty-banner').hidden = messages.length > 0;
 
@@ -669,10 +811,11 @@ function renderOverview(messages) {
   renderTreemap(messages, stats);
   renderRiskLists(stats);
   renderDormantYearChart(stats);
-  renderFilteredMessageList(messages);
+  renderSavedFilters();
+  renderFilteredMessageList(messages, meta);
 }
 
-function renderVerifyAndSettings(messages, labels, meta) {
+function renderVerifyAndSettings(messages, labels, meta, history) {
   const stats = analyzeMessages(messages);
   const tokenState = getTokenState();
 
@@ -733,32 +876,45 @@ function renderVerifyAndSettings(messages, labels, meta) {
     $('diag-delta-summary').textContent = '—';
   }
 
+  // Settings view (including local cache size)
   $('input-default-client-id').value = APP_CONFIG.DEFAULT_CLIENT_ID;
   $('input-override-client-id').value = getClientIdOverride();
-  $('settings-permission-status').textContent = tokenState.isValid
-    ? 'M2 唯讀已授權（gmail.readonly）'
-    : 'M2 唯讀（尚未授權）';
+  $('settings-permission-status').textContent = tokenState.hasModify
+    ? '已授權整理等級（gmail.modify，永不寄信／永不永久刪除）'
+    : tokenState.isValid
+      ? '唯讀模式（gmail.readonly）'
+      : '唯讀（尚未授權）';
   $('settings-cache-count').textContent = `${state.messages.length.toLocaleString()} 封（IndexedDB）`;
+
+  const estimatedBytes = estimateCacheBytes(state.messages, state.labels, state.meta, state.history);
+  $('settings-cache-size').textContent =
+    state.messages.length > 0
+      ? `約 ${formatBytes(estimatedBytes)}（IndexedDB 本機暫存）`
+      : '0 B（尚無本機暫存）';
 }
 
 function renderAll() {
-  const { messages, labels, meta } = getActiveData();
+  const { messages, labels, meta, history } = getActiveData();
   renderStatusHeader(meta);
   renderResumeBanner(meta);
-  renderOverview(messages);
-  renderVerifyAndSettings(messages, labels, meta);
+  renderM3UpgradeBanner(meta);
+  renderOverview(messages, meta);
+  renderHistoryView(history);
+  renderVerifyAndSettings(messages, labels, meta, history);
 }
 
 async function reloadCachedFromDb() {
   try {
-    const [messages, labels, meta] = await Promise.all([
+    const [messages, labels, meta, history] = await Promise.all([
       getAllMessages(),
       getAllLabels(),
       getAllMeta(),
+      getAllHistory(),
     ]);
     state.messages = messages;
     state.labels = labels;
     state.meta = meta;
+    state.history = history;
   } catch {
     // Ignore IndexedDB unavailability
   }
@@ -778,12 +934,12 @@ async function handleSync({ forceFull = false } = {}) {
   $('btn-sync-now').disabled = true;
   renderSyncProgress({
     phase: 'auth',
-    stageLabel: '確認唯讀授權',
+    stageLabel: '確認授權',
     fetched: 0,
     total: 0,
     percent: 1,
     quotaPercent: 0,
-    message: '正在確認 Google 唯讀授權（gmail.readonly）…',
+    message: '正在確認 Google 授權…',
   });
   renderStatusHeader(state.meta);
 
@@ -816,6 +972,181 @@ async function handleSync({ forceFull = false } = {}) {
     $('sync-progress-banner').hidden = true;
     $('btn-sync-now').disabled = false;
     renderAll();
+  }
+}
+
+async function handleUpgradeModify() {
+  try {
+    await requestModifyUpgrade();
+    await reloadCachedFromDb();
+    state.m3BannerDismissed = true;
+    renderAll();
+    showToast('已啟用 M3 整理權限（gmail.modify）！寫入前皆經安全閘門確認並支援一鍵復原。', 'safe');
+  } catch (err) {
+    showToast(err?.message || '未升級整理權限，唯讀功能仍可照常使用。', 'warn');
+  }
+}
+
+function openSafetyGate(actionType) {
+  const { messages, labels } = getActiveData();
+  const selectedMessages = messages.filter((m) => state.selectedIds.has(m.id));
+  if (selectedMessages.length === 0) {
+    showToast('請先勾選至少 1 封信件。', 'warn');
+    return;
+  }
+
+  state.pendingGate = { actionType, messages: selectedMessages };
+
+  const labelWrap = $('gate-label-wrap');
+  const labelSelect = $('gate-label-select');
+  let selectedLabelId = '';
+  let selectedLabelName = '';
+
+  if (actionType === M3_ACTION_TYPES.ADD_LABEL) {
+    const userLabels = (labels || []).filter((l) => l.type === 'user');
+    const availableLabels =
+      userLabels.length > 0
+        ? userLabels
+        : [
+            { id: 'STARRED', name: '已加星號 (STARRED)' },
+            { id: 'IMPORTANT', name: '重要 (IMPORTANT)' },
+          ];
+
+    labelSelect.innerHTML = availableLabels
+      .map((l) => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.name)}</option>`)
+      .join('');
+    selectedLabelId = availableLabels[0].id;
+    selectedLabelName = availableLabels[0].name;
+    labelWrap.hidden = false;
+  } else {
+    labelWrap.hidden = true;
+  }
+
+  renderSafetyGateBody(actionType, selectedMessages, selectedLabelId, selectedLabelName);
+  $('safety-gate-modal').hidden = false;
+}
+
+function renderSafetyGateBody(actionType, selectedMessages, labelId = '', labelName = '') {
+  const summary = buildSafetyGateSummary(actionType, selectedMessages, { labelId, labelName });
+  $('gate-modal-title').textContent = `安全閘門：${summary.actionTitle}`;
+  $('gate-modal-subtitle').textContent = state.isMockMode
+    ? '目前為模擬資料演練，確認後只更新畫面與模擬紀錄，不觸碰真實 Gmail。'
+    : '確認清單後才會透過 gmail.modify 執行，只進垃圾桶絕不永久刪除，並可一鍵復原。';
+
+  const sendersStr = summary.topSenders.map((s) => `${s.name}（${s.count} 封）`).join('、') || '—';
+  const box = $('gate-summary-box');
+  box.className = `gate-summary-box ${actionType === M3_ACTION_TYPES.TRASH ? 'danger' : ''}`;
+  box.innerHTML = `
+    <div><strong>影響範圍：</strong>${escapeHtml(summary.scopeDescription)}</div>
+    <div class="gate-stats-grid">
+      <div class="gate-stat-pill"><strong>預計影響封數：</strong><span class="tabular">${summary.count.toLocaleString()} 封</span></div>
+      <div class="gate-stat-pill"><strong>合計空間大小：</strong><span class="tabular">${summary.totalSizeFormatted}</span></div>
+    </div>
+    <div><strong>主要寄件者：</strong>${escapeHtml(sendersStr)}</div>
+    <div style="margin-top: 4px; font-size: 12.5px; color: var(--text-secondary);">✓ ${escapeHtml(summary.undoDescription)}</div>
+  `;
+
+  $('gate-file-list').innerHTML = summary.items
+    .slice(0, 40)
+    .map(
+      (item) => `
+      <li class="gate-file-item">
+        <span class="gate-file-title">${escapeHtml(item.subject)}</span>
+        <span class="tabular" style="flex-shrink: 0; color: var(--text-secondary);">${escapeHtml(item.senderName)} · ${formatBytes(item.sizeEstimate)}</span>
+      </li>
+    `
+    )
+    .join('');
+
+  $('btn-gate-confirm').textContent = state.isMockMode
+    ? `確認模擬執行（${summary.count} 封）`
+    : `確認執行（${summary.count} 封）`;
+}
+
+async function confirmSafetyGateExecution() {
+  if (!state.pendingGate || state.isActing) return;
+  const { actionType, messages } = state.pendingGate;
+  const labelSelect = $('gate-label-select');
+  const labelId = actionType === M3_ACTION_TYPES.ADD_LABEL ? labelSelect?.value || '' : '';
+  const labelName =
+    actionType === M3_ACTION_TYPES.ADD_LABEL
+      ? labelSelect?.options?.[labelSelect.selectedIndex]?.text || labelId
+      : '';
+
+  state.isActing = true;
+  $('btn-gate-confirm').disabled = true;
+
+  try {
+    let apiPost = null;
+    if (!state.isMockMode) {
+      const { accessToken } = await ensureAccessToken({ requireModify: true });
+      apiPost = (path, body) => gmailPostJson(path, body, accessToken);
+    }
+
+    const entry = await executeBatchActionCore({
+      actionType,
+      messages,
+      labelId,
+      labelName,
+      apiPost,
+      isSimulation: state.isMockMode,
+    });
+
+    if (state.isMockMode) {
+      state.mockDataset.messages = applyLocalActionToMessages(state.mockDataset.messages, entry, { isUndo: false });
+      state.mockHistory = [entry, ...state.mockHistory];
+    } else {
+      state.messages = applyLocalActionToMessages(state.messages, entry, { isUndo: false });
+      await replaceAllMessages(state.messages);
+      await addHistoryEntry(entry);
+      state.history = await getAllHistory();
+    }
+
+    state.selectedIds.clear();
+    state.pendingGate = null;
+    $('safety-gate-modal').hidden = true;
+    renderAll();
+    showToast(`已完成「${entry.actionTitle}」（${entry.count} 封），隨時可至「整理紀錄」一鍵復原。`, 'safe');
+  } catch (err) {
+    showToast(err?.message || '整理操作未完成，信件未被改動。', 'danger');
+  } finally {
+    state.isActing = false;
+    $('btn-gate-confirm').disabled = false;
+  }
+}
+
+async function handleUndoHistory(entryId) {
+  if (state.isActing) return;
+  const { history } = getActiveData();
+  const entry = history.find((h) => h.id === entryId);
+  if (!entry || entry.undone) return;
+
+  state.isActing = true;
+  try {
+    let apiPost = null;
+    if (!entry.isSimulation) {
+      const { accessToken } = await ensureAccessToken({ requireModify: true });
+      apiPost = (path, body) => gmailPostJson(path, body, accessToken);
+    }
+
+    const updatedEntry = await undoHistoryEntryCore({ entry, apiPost });
+
+    if (entry.isSimulation && state.mockDataset) {
+      state.mockDataset.messages = applyLocalActionToMessages(state.mockDataset.messages, updatedEntry, { isUndo: true });
+      state.mockHistory = state.mockHistory.map((h) => (h.id === entryId ? updatedEntry : h));
+    } else {
+      state.messages = applyLocalActionToMessages(state.messages, updatedEntry, { isUndo: true });
+      await replaceAllMessages(state.messages);
+      await updateHistoryEntry(updatedEntry);
+      state.history = await getAllHistory();
+    }
+
+    renderAll();
+    showToast(`已一鍵復原「${updatedEntry.actionTitle}」（${updatedEntry.count} 封）！`, 'safe');
+  } catch (err) {
+    showToast(err?.message || '復原未完成，請稍後再試。', 'danger');
+  } finally {
+    state.isActing = false;
   }
 }
 
@@ -862,12 +1193,27 @@ function bindEvents() {
     });
   });
 
+  // 1. Overview KPI cards & Quick-Filter Strip (shared filter state)
   document.querySelectorAll('[data-kpi-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const kind = btn.dataset.kpiFilter;
-      if (kind === 'unread') jumpToMessageListWithFilters({ status: 'unread' });
-      else if (kind === 'has_attachment') jumpToMessageListWithFilters({ type: 'has_attachment' });
-      else if (kind === 'older_1y') jumpToMessageListWithFilters({ time: 'older_1y' });
+      if (kind === 'unread') jumpToMessageListWithFilters({ status: 'unread' }, { replace: true });
+      else if (kind === 'risk') jumpToMessageListWithFilters({ status: 'risk' }, { replace: true });
+      else if (kind === 'has_attachment') jumpToMessageListWithFilters({ type: 'has_attachment' }, { replace: true });
+      else if (kind === 'older_1y') jumpToMessageListWithFilters({ time: 'older_1y' }, { replace: true });
+      else if (kind === 'large_5mb') jumpToMessageListWithFilters({ type: 'has_attachment', size: 'gt_5mb' }, { replace: true });
+      else if (kind === 'promotions') jumpToMessageListWithFilters({ type: 'promotions' }, { replace: true });
+      else if (kind === 'top_sender') {
+        const stats = analyzeMessages(getActiveData().messages);
+        if (stats.largestSender) {
+          jumpToMessageListWithFilters(
+            { senderEmail: stats.largestSender.email, senderLabel: stats.largestSender.name },
+            { replace: true }
+          );
+        } else {
+          switchView('overview', 'storage', 'section-storage');
+        }
+      }
     });
   });
 
@@ -879,8 +1225,113 @@ function bindEvents() {
     });
   });
 
-  // Event delegation for dynamic M2 interactive elements
+  // 2. Mobile Bottom-Sheet Filter Drawer
+  $('btn-open-filter-drawer')?.addEventListener('click', () => {
+    syncFilterInputsFromState();
+    $('filter-drawer-backdrop').hidden = false;
+  });
+  const closeDrawer = () => {
+    $('filter-drawer-backdrop').hidden = true;
+  };
+  $('btn-close-filter-drawer')?.addEventListener('click', closeDrawer);
+  $('btn-drawer-apply')?.addEventListener('click', closeDrawer);
+  $('btn-drawer-clear')?.addEventListener('click', () => {
+    resetAllFilters();
+  });
+  $('filter-drawer-backdrop')?.addEventListener('click', (e) => {
+    if (e.target === $('filter-drawer-backdrop')) closeDrawer();
+  });
+
+  // Sync drawer selects directly with shared state.filters
+  $('drawer-filter-status')?.addEventListener('change', (e) => {
+    state.filters.status = e.target.value;
+    syncFilterInputsFromState();
+    renderAll();
+  });
+  $('drawer-filter-type')?.addEventListener('change', (e) => {
+    state.filters.type = e.target.value;
+    syncFilterInputsFromState();
+    renderAll();
+  });
+  $('drawer-filter-time')?.addEventListener('change', (e) => {
+    state.filters.time = e.target.value;
+    syncFilterInputsFromState();
+    renderAll();
+  });
+  $('drawer-filter-size')?.addEventListener('change', (e) => {
+    state.filters.size = e.target.value;
+    syncFilterInputsFromState();
+    renderAll();
+  });
+
+  // 3. Save Filter Modal
+  $('btn-open-save-filter')?.addEventListener('click', () => {
+    if (!hasAnyActiveFilter(state.filters)) {
+      showToast('請先選擇至少一個篩選條件，再儲存成常用篩選。', 'warn');
+      return;
+    }
+    $('input-saved-filter-name').value = '';
+    $('save-filter-modal').hidden = false;
+    $('input-saved-filter-name').focus();
+  });
+  const closeSaveFilter = () => {
+    $('save-filter-modal').hidden = true;
+  };
+  $('btn-close-save-filter')?.addEventListener('click', closeSaveFilter);
+  $('btn-cancel-save-filter')?.addEventListener('click', closeSaveFilter);
+  $('save-filter-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    try {
+      const name = $('input-saved-filter-name').value;
+      const { item, list } = addSavedFilter(state.savedFilters, name, state.filters);
+      state.savedFilters = list;
+      closeSaveFilter();
+      renderSavedFilters();
+      showToast(`已儲存常用篩選「${item.name}」。`, 'safe');
+    } catch (err) {
+      showToast(err?.message || '儲存常用篩選失敗。', 'warn');
+    }
+  });
+
+  // Event delegation for dynamic elements
   document.addEventListener('click', (e) => {
+    // Invalid / mock original mail link click -> plain-language toast
+    const invalidLink = e.target.closest('[data-open-original-invalid]');
+    if (invalidLink) {
+      e.preventDefault();
+      showToast(invalidLink.dataset.openOriginalInvalid, 'warn');
+      return;
+    }
+
+    const applySavedBtn = e.target.closest('[data-apply-saved-filter]');
+    if (applySavedBtn) {
+      const id = applySavedBtn.dataset.applySavedFilter;
+      const found = state.savedFilters.find((f) => f.id === id);
+      if (found) {
+        state.filters = sanitizeFilterSnapshot(found.filters);
+        syncFilterInputsFromState();
+        renderAll();
+        closeDrawer();
+        showToast(`已套用常用篩選「${found.name}」。`, 'safe');
+      }
+      return;
+    }
+
+    const delSavedBtn = e.target.closest('[data-delete-saved-filter]');
+    if (delSavedBtn) {
+      const id = delSavedBtn.dataset.deleteSavedFilter;
+      state.savedFilters = removeSavedFilter(state.savedFilters, id);
+      renderSavedFilters();
+      showToast('已刪除該常用篩選標籤。', 'safe');
+      return;
+    }
+
+    const undoBtn = e.target.closest('[data-undo-history]');
+    if (undoBtn) {
+      handleUndoHistory(undoBtn.dataset.undoHistory);
+      return;
+    }
+
     const tmBtn = e.target.closest('[data-tm-type]');
     if (tmBtn) {
       const fType = tmBtn.dataset.tmType;
@@ -939,32 +1390,37 @@ function bindEvents() {
     }
   });
 
-  // 4-Axis Filter Inputs
+  // Desktop 4-Axis Filter Inputs
   $('filter-search-input')?.addEventListener('input', (e) => {
     state.filters.query = e.target.value;
-    renderFilteredMessageList(getActiveData().messages);
+    const { messages, meta } = getActiveData();
+    renderFilteredMessageList(messages, meta);
   });
   $('filter-status')?.addEventListener('change', (e) => {
     state.filters.status = e.target.value;
-    renderFilteredMessageList(getActiveData().messages);
+    syncFilterInputsFromState();
+    renderAll();
   });
   $('filter-type')?.addEventListener('change', (e) => {
     state.filters.type = e.target.value;
+    syncFilterInputsFromState();
     renderAll();
   });
   $('filter-time')?.addEventListener('change', (e) => {
     state.filters.time = e.target.value;
-    renderFilteredMessageList(getActiveData().messages);
+    syncFilterInputsFromState();
+    renderAll();
   });
   $('filter-size')?.addEventListener('change', (e) => {
     state.filters.size = e.target.value;
-    renderFilteredMessageList(getActiveData().messages);
+    syncFilterInputsFromState();
+    renderAll();
   });
 
   $('btn-clear-all-filters')?.addEventListener('click', resetAllFilters);
 
   const toggleSelectAllMatched = () => {
-    const { messages } = getActiveData();
+    const { messages, meta } = getActiveData();
     const { filtered } = filterMessages(messages, state.filters);
     const allSelected = filtered.length > 0 && filtered.every((m) => state.selectedIds.has(m.id));
     if (allSelected) {
@@ -972,24 +1428,56 @@ function bindEvents() {
     } else {
       for (const m of filtered) state.selectedIds.add(m.id);
     }
-    renderFilteredMessageList(messages);
+    renderFilteredMessageList(messages, meta);
   };
 
   $('btn-select-all-matched')?.addEventListener('click', toggleSelectAllMatched);
   $('chk-table-header-all')?.addEventListener('change', toggleSelectAllMatched);
   $('btn-clear-selection')?.addEventListener('click', () => {
     state.selectedIds.clear();
-    renderFilteredMessageList(getActiveData().messages);
+    const { messages, meta } = getActiveData();
+    renderFilteredMessageList(messages, meta);
   });
 
-  // Individual message checkbox delegation
+  // M3 Batch Action Triggers -> Safety Gate Modal
+  $('btn-batch-archive')?.addEventListener('click', () => openSafetyGate(M3_ACTION_TYPES.ARCHIVE));
+  $('btn-batch-label')?.addEventListener('click', () => openSafetyGate(M3_ACTION_TYPES.ADD_LABEL));
+  $('btn-batch-trash')?.addEventListener('click', () => openSafetyGate(M3_ACTION_TYPES.TRASH));
+
+  $('gate-label-select')?.addEventListener('change', (e) => {
+    if (!state.pendingGate) return;
+    const sel = e.target;
+    const labelName = sel.options?.[sel.selectedIndex]?.text || sel.value;
+    renderSafetyGateBody(state.pendingGate.actionType, state.pendingGate.messages, sel.value, labelName);
+  });
+
+  const closeGate = () => {
+    state.pendingGate = null;
+    $('safety-gate-modal').hidden = true;
+  };
+  $('btn-close-gate-modal')?.addEventListener('click', closeGate);
+  $('btn-gate-cancel')?.addEventListener('click', closeGate);
+  $('btn-gate-confirm')?.addEventListener('click', confirmSafetyGateExecution);
+
+  // M3 Upgrade Controls
+  $('btn-m3-keep-readonly')?.addEventListener('click', () => {
+    state.m3BannerDismissed = true;
+    renderAll();
+    showToast('已維持唯讀模式，所有檢視與篩選功能皆可照常使用。', 'safe');
+  });
+  $('btn-m3-upgrade-auth')?.addEventListener('click', handleUpgradeModify);
+  $('btn-settings-upgrade-modify')?.addEventListener('click', handleUpgradeModify);
+
+  // Individual message checkbox delegation (never triggers original-mail link)
   document.addEventListener('change', (e) => {
     const chk = e.target.closest('[data-msg-select]');
     if (!chk) return;
+    e.stopPropagation();
     const id = chk.dataset.msgSelect;
     if (chk.checked) state.selectedIds.add(id);
     else state.selectedIds.delete(id);
-    renderFilteredMessageList(getActiveData().messages);
+    const { messages, meta } = getActiveData();
+    renderFilteredMessageList(messages, meta);
   });
 
   document.querySelectorAll('[data-theme-set]').forEach((btn) => {
@@ -1020,11 +1508,14 @@ function bindEvents() {
 
   const toggleMock = () => {
     state.isMockMode = !state.isMockMode;
+    if (state.isMockMode && !state.mockDataset) {
+      state.mockDataset = createMockGmailDataset();
+    }
     state.selectedIds.clear();
     renderAll();
     showToast(
       state.isMockMode
-        ? '已切換為模擬資料預覽（不會寫入真實快取）。'
+        ? '已切換為模擬資料預覽（不會寫入真實快取或觸碰真實信件）。'
         : '已結束模擬預覽，恢復顯示本機真實暫存資料。',
       'safe'
     );
@@ -1032,6 +1523,7 @@ function bindEvents() {
   $('btn-toggle-mock')?.addEventListener('click', toggleMock);
   $('btn-onboarding-mock')?.addEventListener('click', () => {
     state.isMockMode = true;
+    state.mockDataset = createMockGmailDataset();
     renderAll();
     showToast('已開啟模擬資料預覽（不會寫入真實快取）。', 'safe');
   });
@@ -1058,6 +1550,7 @@ function bindEvents() {
     state.messages = [];
     state.labels = [];
     state.meta = {};
+    state.history = [];
     state.selectedIds.clear();
     state.isMockMode = false;
     renderAll();
@@ -1070,6 +1563,7 @@ function bindEvents() {
     state.messages = [];
     state.labels = [];
     state.meta = {};
+    state.history = [];
     state.selectedIds.clear();
     state.isMockMode = false;
     renderAll();
@@ -1109,10 +1603,10 @@ function bindEvents() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gmail-summary-m2.${ext}`;
+    a.download = `gmail-summary-m3.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`已下載 gmail-summary-m2.${ext}。`, 'safe');
+    showToast(`已下載 gmail-summary-m3.${ext}。`, 'safe');
   });
 
   window.addEventListener('online', () => renderAll());
@@ -1121,6 +1615,7 @@ function bindEvents() {
 
 async function init() {
   initTheme(updateThemeButtons);
+  state.savedFilters = loadSavedFilters();
   bindEvents();
 
   if ('serviceWorker' in navigator) {
@@ -1135,26 +1630,10 @@ async function init() {
   const demoParam = params.get('demo');
   if ((demoParam === '1' || demoParam === 'progress') && state.messages.length === 0) {
     state.isMockMode = true;
+    state.mockDataset = createMockGmailDataset();
   }
 
   renderAll();
-
-  if (demoParam === 'progress') {
-    $('sync-progress-banner').hidden = false;
-    renderSyncProgress({
-      phase: 'details',
-      stageLabel: '分批讀取信件明細',
-      fetched: 480,
-      total: 1000,
-      percent: 48,
-      usedUnitsInWindow: 1250,
-      maxUnitsPerMinute: APP_CONFIG.SYNC_MAX_UNITS_PER_MINUTE,
-      quotaPercent: 63,
-      estimatedMessagesPerMin: 270,
-      resumed: false,
-      message: '已讀取 480 / 1,000 封信件（48%）…',
-    });
-  }
 }
 
 init();

@@ -17,8 +17,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=20261228d" />
-  <link rel="stylesheet" href="./css/visual-dashboard.css?v=20261228d" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261228e" />
+  <link rel="stylesheet" href="./css/visual-dashboard.css?v=20261228e" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -146,7 +146,7 @@
                   </svg>
                   <span>整理紀錄</span>
                 </span>
-                <span class="nav-pill tabular" id="nav-pill-history">M3 開放</span>
+                <span class="nav-pill tabular" id="nav-pill-history">0 筆</span>
               </button>
             </li>
           </ul>
@@ -162,7 +162,7 @@
                   </svg>
                   <span>同步驗證</span>
                 </span>
-                <span class="nav-pill safe tabular" id="nav-pill-verify">M2 唯讀</span>
+                <span class="nav-pill safe tabular" id="nav-pill-verify">M3 安全</span>
               </button>
             </li>
             <li>
@@ -184,11 +184,11 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
               <polyline points="20 6 9 17 4 12" />
             </svg>
-            <span>目前為 M2 唯讀視覺化模式</span>
+            <span id="sidebar-safety-title">M3 整理保護（永不寄信／永不永久刪除）</span>
           </div>
           <div class="safety-guard-meta">
-            <div>只申請 <strong>gmail.readonly</strong>，絕不寄信、絕不刪除</div>
-            <div>所有篩選與選取皆不改動真實信件</div>
+            <div>最高只申請 <strong>gmail.modify</strong>，不開寄信與刪除</div>
+            <div>寫入前必經安全閘門確認，支援一鍵復原</div>
           </div>
         </div>
       </aside>
@@ -237,8 +237,20 @@
           </div>
         </div>
 
+        <!-- M3 Progressive Upgrade Banner (Read-Only remains functional if declined) -->
+        <div class="banner banner-info" id="m3-upgrade-banner" hidden>
+          <div>
+            <div class="banner-title">M3 批次整理功能已就緒：需要時再升級整理權限（gmail.modify）</div>
+            <p class="banner-desc">升級後可封存、移到垃圾桶、加標籤（每次前皆列清單確認並支援一鍵復原；永遠不寄信、永遠不永久刪除）。若暫不升級，唯讀查詢與篩選仍可照常使用。</p>
+          </div>
+          <div class="banner-actions">
+            <button class="btn btn-sm" id="btn-m3-keep-readonly" type="button">維持唯讀</button>
+            <button class="btn btn-primary btn-sm" id="btn-m3-upgrade-auth" type="button">授權整理權限</button>
+          </div>
+        </div>
+
         <!-- ================================================================
-             VIEW 0: 總覽與 M2 視覺化戰情室
+             VIEW 0: 總覽與視覺化戰情室
              ================================================================ -->
         <section class="view-panel active" id="view-overview" aria-labelledby="overview-heading">
           <h2 class="sr-only" id="overview-heading">信箱總覽與視覺化管理</h2>
@@ -246,8 +258,8 @@
           <!-- Onboarding Banner -->
           <div class="banner banner-info" id="overview-empty-banner">
             <div>
-              <div class="banner-title">尚未同步你的 Gmail 信箱（M2 唯讀視覺化）</div>
-              <p class="banner-desc">登入後只讀取信件清單與容量統計，絕不寄信也不會刪除任何信件；或先點右側「查看模擬預覽」體驗完整視覺化戰情室。</p>
+              <div class="banner-title">尚未同步你的 Gmail 信箱</div>
+              <p class="banner-desc">預設以唯讀模式登入掃描，絕不寄信也不會永久刪除任何信件；或先點右側「查看模擬預覽」體驗戰情室與安全閘門。</p>
             </div>
             <div class="banner-actions">
               <button class="btn btn-sm" id="btn-onboarding-mock" type="button">查看模擬預覽</button>
@@ -255,7 +267,7 @@
             </div>
           </div>
 
-          <!-- Row 1: 4 War-Room KPI Cards -->
+          <!-- Row 1: 4 War-Room KPI Cards (Clickable Quick Filters) -->
           <div class="kpi-grid mobile-sec-overview">
             <button class="kpi-card kpi-accent-blue" type="button" data-kpi-filter="unread">
               <div class="kpi-warroom-head">
@@ -271,7 +283,7 @@
               <div class="kpi-footnote tabular" id="kpi-unread-sub">佔已掃描 0%</div>
             </button>
 
-            <button class="kpi-card kpi-accent-red" type="button" data-mobile-jump="storage">
+            <button class="kpi-card kpi-accent-red" type="button" data-kpi-filter="top_sender">
               <div class="kpi-warroom-head">
                 <span class="kpi-label">佔空間最大寄件者</span>
                 <span class="kpi-icon-box danger" aria-hidden="true">
@@ -314,9 +326,19 @@
             </button>
           </div>
 
+          <!-- Overview Quick-Filter Strip (Desktop) -->
+          <div class="quick-filter-strip" aria-label="總覽快速篩選">
+            <span class="quick-filter-label">快速篩選：</span>
+            <button class="quick-filter-btn" type="button" data-kpi-filter="unread">未讀信件</button>
+            <button class="quick-filter-btn danger" type="button" data-kpi-filter="risk">風險警示</button>
+            <button class="quick-filter-btn" type="button" data-kpi-filter="older_1y">久未開啟（超過 1 年）</button>
+            <button class="quick-filter-btn" type="button" data-kpi-filter="large_5mb">大於 5 MB 附件</button>
+            <button class="quick-filter-btn" type="button" data-kpi-filter="promotions">促銷電子報</button>
+          </div>
+
           <!-- Mobile One-Screen Bottom Safety Strip -->
           <div class="mobile-overview-strip" id="mobile-overview-strip">
-            <span>✓ M2 唯讀保護（不寄信／不刪除）</span>
+            <span>✓ 安全保護（不寄信／不永久刪除）</span>
             <span class="tabular" id="mobile-sync-time">尚未同步</span>
           </div>
 
@@ -395,12 +417,12 @@
             </section>
           </div>
 
-          <!-- Row 4: 4-Axis Combinable Filter + Message List -->
+          <!-- Row 4: 4-Axis Combinable Filter + Saved Filters + Message List -->
           <section class="card warroom-panel warroom-panel-purple mobile-sec-cleanup section-anchor" id="section-messages">
             <div class="card-header warroom-panel-header">
               <div class="warroom-panel-title-wrap">
                 <h3 class="card-title"><span class="panel-dot panel-dot-purple"></span>信件清單與四維篩選</h3>
-                <p class="card-subtitle">狀態／類型／時間／大小可任意組合，即時統計封數與大小（M2 唯讀選取）</p>
+                <p class="card-subtitle">點信件標題直接開 Gmail 原信；勾選後可透過安全閘門封存、移到垃圾桶或加標籤</p>
               </div>
               <span class="panel-badge panel-badge-purple tabular" id="msg-list-count-badge">符合 0 封 · 0 B</span>
             </div>
@@ -412,15 +434,26 @@
                     class="filter-search-input"
                     id="filter-search-input"
                     type="search"
-                    placeholder="搜尋寄件者、Email、主旨或摘要關鍵字…"
+                    placeholder="搜尋寄件者、Email、主旨或摘要…"
                     aria-label="搜尋信件"
                   />
+                  <button class="btn btn-primary btn-sm mobile-filter-trigger" id="btn-open-filter-drawer" type="button">
+                    <span>篩選</span>
+                    <span class="tabular" id="mobile-filter-badge"></span>
+                  </button>
                   <button class="btn btn-sm" id="btn-select-all-matched" type="button">全選符合結果</button>
                   <button class="btn btn-sm" id="btn-clear-all-filters" type="button">清除篩選</button>
                 </div>
 
-                <!-- 4-Axis Filter Grid (Desktop 4-up, Mobile 2x2) -->
-                <div class="filter-4axis-grid">
+                <!-- Saved Filters Bar (Shared State) -->
+                <div class="saved-filters-bar" id="saved-filters-bar">
+                  <span class="saved-filters-title">常用篩選：</span>
+                  <div class="saved-filters-list" id="saved-filters-list"></div>
+                  <button class="btn btn-sm" id="btn-open-save-filter" type="button">＋ 儲存目前篩選</button>
+                </div>
+
+                <!-- 4-Axis Filter Grid (Desktop Inline; Mobile uses Bottom-Sheet Drawer) -->
+                <div class="filter-4axis-grid desktop-inline-filters">
                   <div class="filter-axis-group">
                     <label class="filter-axis-label" for="filter-status">狀態</label>
                     <select class="filter-select" id="filter-status">
@@ -480,7 +513,7 @@
                     <tr>
                       <th style="width: 38px;"><input class="msg-checkbox" type="checkbox" id="chk-table-header-all" aria-label="全選目前列表" /></th>
                       <th>寄件者</th>
-                      <th>主旨與摘要</th>
+                      <th>主旨與摘要（點標題開 Gmail 原信）</th>
                       <th>狀態／標籤</th>
                       <th>日期</th>
                       <th>大小</th>
@@ -497,13 +530,18 @@
               <!-- Mobile 3-Line Stacked List -->
               <div class="msg-mobile-list" id="msg-mobile-list"></div>
 
-              <!-- Bottom Read-Only Selection Summary Bar -->
+              <!-- Bottom Selection Summary & M3 Safe Batch Action Bar -->
               <div class="selection-bar" id="selection-summary-bar" hidden>
                 <div>
                   <div class="selection-summary-text tabular" id="selection-summary-text">已選取 0 封信件 · 合計 0 B</div>
-                  <div class="selection-readonly-note">M2 唯讀檢視模式：目前僅統計勾選封數與容量，批次封存／移到垃圾桶／加標籤將於 M3 安全閘門開放。</div>
+                  <div class="selection-readonly-note" id="selection-action-note">任何整理前都會先開安全閘門列清單確認，只進垃圾桶不永久刪除，並支援一鍵復原。</div>
                 </div>
-                <button class="btn btn-sm" id="btn-clear-selection" type="button">取消全選</button>
+                <div class="selection-actions">
+                  <button class="btn btn-sm" id="btn-batch-archive" type="button">批次封存</button>
+                  <button class="btn btn-sm" id="btn-batch-label" type="button">加上標籤</button>
+                  <button class="btn btn-danger-outline btn-sm" id="btn-batch-trash" type="button">移到垃圾桶</button>
+                  <button class="btn btn-sm" id="btn-clear-selection" type="button">取消全選</button>
+                </div>
               </div>
             </div>
           </section>
@@ -612,25 +650,25 @@
         </section>
 
         <!-- ================================================================
-             VIEW 2: 整理紀錄（M3 預留）
+             VIEW 2: 整理紀錄與一鍵復原（M3）
              ================================================================ -->
         <section class="view-panel" id="view-history" aria-labelledby="history-heading">
           <section class="card">
             <div class="card-header">
               <div>
-                <h2 class="card-title" id="history-heading">整理紀錄與一鍵復原（M3 開放）</h2>
-                <p class="card-subtitle">目前 M2 階段嚴格維持唯讀視覺化與篩選，不會改動任何真實信件。</p>
+                <h2 class="card-title" id="history-heading">整理紀錄與一鍵復原</h2>
+                <p class="card-subtitle">每次批次封存、移到垃圾桶或加標籤皆留存紀錄，可隨時一鍵還原。</p>
               </div>
-              <span class="tag safe">M2 唯讀保護中</span>
+              <span class="tag safe" id="history-mode-badge">安全保護中</span>
             </div>
-            <p class="banner-desc" style="font-size: 14.5px; line-height: 1.7;">
-              進入 M3 升級 <code>gmail.modify</code> 權限後，所有封存、加標籤、移到垃圾桶動作皆會先經由安全閘門列清單確認，並在此留下完整操作紀錄與「一鍵復原」按鈕。系統永遠不會申請寄信或永久刪除權限。
-            </p>
+            <div class="history-list" id="history-list">
+              <p class="card-subtitle">尚無整理紀錄。於信件清單勾選信件並透過安全閘門確認後，紀錄會顯示於此。</p>
+            </div>
           </section>
         </section>
 
         <!-- ================================================================
-             VIEW 3: 設定（放大字體、底部不被遮）
+             VIEW 3: 設定（放大字體、底部不被遮、顯示暫存大小）
              ================================================================ -->
         <section class="view-panel" id="view-settings" aria-labelledby="settings-heading">
           <div class="detail-grid">
@@ -663,7 +701,7 @@
             <section class="card">
               <div class="card-header">
                 <div>
-                  <h3 class="card-title">外觀與本機暫存</h3>
+                  <h3 class="card-title">外觀、權限與本機暫存</h3>
                   <p class="card-subtitle">登出會撤銷權杖並清除這台裝置上的所有信件暫存</p>
                 </div>
               </div>
@@ -671,11 +709,15 @@
               <div class="metric-list" style="margin-bottom: 20px;">
                 <div class="metric-row">
                   <span class="metric-key">目前操作權限</span>
-                  <span class="metric-val" id="settings-permission-status">M2 唯讀（尚未授權）</span>
+                  <span class="metric-val" id="settings-permission-status">唯讀（尚未授權）</span>
                 </div>
                 <div class="metric-row">
                   <span class="metric-key">這台裝置暫存信件</span>
                   <span class="metric-val tabular" id="settings-cache-count">0 封</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">這台裝置暫存大小</span>
+                  <span class="metric-val tabular" id="settings-cache-size">0 B</span>
                 </div>
               </div>
 
@@ -689,6 +731,7 @@
               </div>
 
               <div class="form-actions">
+                <button class="btn btn-primary" type="button" id="btn-settings-upgrade-modify">啟用整理權限 (gmail.modify)</button>
                 <button class="btn" type="button" id="btn-clear-cache">清除暫存資料</button>
                 <button class="btn btn-danger-outline" type="button" id="btn-sign-out">登出並清除暫存</button>
               </div>
@@ -808,9 +851,129 @@
       </div>
     </div>
 
+    <!-- Mobile Bottom-Sheet Filter Drawer (360px & 390px Safe) -->
+    <div class="filter-drawer-backdrop" id="filter-drawer-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="filter-drawer-title">
+      <div class="filter-drawer">
+        <div class="filter-drawer-handle" aria-hidden="true"></div>
+        <div class="filter-drawer-header">
+          <h3 class="card-title" id="filter-drawer-title" style="font-size: 17px;">篩選條件</h3>
+          <button class="btn btn-sm" id="btn-close-filter-drawer" type="button">關閉</button>
+        </div>
+        <div class="filter-drawer-body">
+          <div class="filter-drawer-grid">
+            <div class="filter-axis-group">
+              <label class="filter-axis-label" for="drawer-filter-status">狀態</label>
+              <select class="filter-select" id="drawer-filter-status">
+                <option value="all">全部狀態</option>
+                <option value="unread">未讀信件</option>
+                <option value="read">已讀信件</option>
+                <option value="starred">已加星號</option>
+                <option value="risk">有風險警示</option>
+              </select>
+            </div>
+            <div class="filter-axis-group">
+              <label class="filter-axis-label" for="drawer-filter-type">類型</label>
+              <select class="filter-select" id="drawer-filter-type">
+                <option value="all">全部類型</option>
+                <option value="primary">主要信件</option>
+                <option value="promotions">促銷內容</option>
+                <option value="updates">最新動態</option>
+                <option value="social">社交網路</option>
+                <option value="forums">論壇討論</option>
+                <option value="other">其他分類</option>
+                <option value="has_attachment">含附件信件</option>
+              </select>
+            </div>
+            <div class="filter-axis-group">
+              <label class="filter-axis-label" for="drawer-filter-time">時間</label>
+              <select class="filter-select" id="drawer-filter-time">
+                <option value="all">全部時間</option>
+                <option value="30d">近 30 天</option>
+                <option value="1y">近 1 年內</option>
+                <option value="older_1y">超過 1 年（久未開啟）</option>
+                <option value="older_3y">超過 3 年</option>
+              </select>
+            </div>
+            <div class="filter-axis-group">
+              <label class="filter-axis-label" for="drawer-filter-size">大小</label>
+              <select class="filter-select" id="drawer-filter-size">
+                <option value="all">全部大小</option>
+                <option value="gt_5mb">大於 5 MB</option>
+                <option value="1mb_5mb">1 MB – 5 MB</option>
+                <option value="100kb_1mb">100 KB – 1 MB</option>
+                <option value="lt_100kb">小於 100 KB</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div class="filter-axis-label" style="margin-bottom: 6px;">常用篩選一鍵套用</div>
+            <div class="saved-filters-list" id="drawer-saved-filters-list"></div>
+          </div>
+        </div>
+        <div class="filter-drawer-footer">
+          <button class="btn btn-sm" id="btn-drawer-clear" type="button">清除全部</button>
+          <button class="btn btn-primary btn-sm" id="btn-drawer-apply" type="button">查看符合結果</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Save Filter Name Modal -->
+    <div class="modal-backdrop" id="save-filter-modal" hidden role="dialog" aria-modal="true" aria-labelledby="save-filter-modal-title">
+      <div class="modal-dialog" style="max-width: 440px;">
+        <div class="modal-header">
+          <div>
+            <h3 class="card-title" id="save-filter-modal-title">儲存常用篩選</h3>
+            <p class="card-subtitle">替目前的篩選條件取個好記的名字，之後一鍵套用。</p>
+          </div>
+          <button class="btn btn-sm" id="btn-close-save-filter" type="button">關閉</button>
+        </div>
+        <form id="save-filter-form">
+          <div class="modal-body">
+            <div class="form-group" style="margin-bottom: 0;">
+              <label class="form-label" for="input-saved-filter-name">篩選名稱</label>
+              <input class="form-input" id="input-saved-filter-name" type="text" maxlength="24" placeholder="例如：未讀大附件、2022舊帳單" required />
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-sm" id="btn-cancel-save-filter" type="button">取消</button>
+            <button class="btn btn-primary btn-sm" type="submit">儲存標籤</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- M3 Safety Gate Confirmation Modal (Archive / Trash / Add Label) -->
+    <div class="modal-backdrop" id="safety-gate-modal" hidden role="dialog" aria-modal="true" aria-labelledby="gate-modal-title">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div>
+            <h3 class="card-title" id="gate-modal-title">安全閘門確認</h3>
+            <p class="card-subtitle" id="gate-modal-subtitle">確認清單後才會執行，只進垃圾桶不永久刪除，並支援一鍵復原。</p>
+          </div>
+          <button class="btn btn-sm" id="btn-close-gate-modal" type="button">關閉</button>
+        </div>
+        <div class="modal-body">
+          <div class="gate-summary-box" id="gate-summary-box"></div>
+
+          <div class="form-group" id="gate-label-wrap" hidden>
+            <label class="form-label" for="gate-label-select">選擇要加上的標籤</label>
+            <select class="form-input" id="gate-label-select"></select>
+          </div>
+
+          <div style="font-size: 13px; font-weight: 700; color: var(--text-secondary);">本次影響信件清單</div>
+          <ul class="gate-file-list" id="gate-file-list"></ul>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-sm" id="btn-gate-cancel" type="button">取消</button>
+          <button class="btn btn-primary btn-sm" id="btn-gate-confirm" type="button">確認執行</button>
+        </div>
+      </div>
+    </div>
+
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261228d"></script>
+  <script type="module" src="./js/app.js?v=20261228e"></script>
 </body>
 </html>
