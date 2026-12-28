@@ -6,8 +6,8 @@ import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228e';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228e';
+} from './config.js?v=20261228f';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228f';
 import {
   addHistoryEntry,
   clearAllCache,
@@ -18,15 +18,15 @@ import {
   getAllMeta,
   replaceAllMessages,
   updateHistoryEntry,
-} from './db.js?v=20261228e';
+} from './db.js?v=20261228f';
 import {
   ensureAccessToken,
   getTokenState,
   requestModifyUpgrade,
   revokeToken,
   scopeIncludesModify,
-} from './auth.js?v=20261228e';
-import { runGmailSync } from './sync.js?v=20261228e';
+} from './auth.js?v=20261228f';
+import { runGmailSync } from './sync.js?v=20261228f';
 import {
   analyzeMessages,
   buildTreemapGroups,
@@ -35,15 +35,15 @@ import {
   formatBytes,
   formatDateTime,
   generateExportSummary,
-} from './analyzer.js?v=20261228e';
-import { buildGmailOriginalLink } from './gmail-links.js?v=20261228e';
+} from './analyzer.js?v=20261228f';
+import { buildGmailOriginalLink } from './gmail-links.js?v=20261228f';
 import {
   addSavedFilter,
   hasAnyActiveFilter,
   loadSavedFilters,
   removeSavedFilter,
   sanitizeFilterSnapshot,
-} from './saved-filters.js?v=20261228e';
+} from './saved-filters.js?v=20261228f';
 import {
   applyLocalActionToMessages,
   buildSafetyGateSummary,
@@ -51,8 +51,8 @@ import {
   gmailPostJson,
   M3_ACTION_TYPES,
   undoHistoryEntryCore,
-} from './m3-actions.js?v=20261228e';
-import { createMockGmailDataset } from './mock-data.js?v=20261228e';
+} from './m3-actions.js?v=20261228f';
+import { createMockGmailDataset } from './mock-data.js?v=20261228f';
 
 const state = {
   messages: [],

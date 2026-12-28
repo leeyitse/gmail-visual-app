@@ -3,7 +3,7 @@
 > 本檔案供 Nelson 與 Claude / AI 助手接力開發使用。  
 > 線上網址（GitHub Pages）：`https://leeyitse.github.io/gmail-visual-app/`  
 > 對應 Repo：`leeyitse/gmail-visual-app`  
-> 目前版本：`v1.3.0-m3`（資產版號 `20261228e`，SW Cache：`gmail-visual-pwa-m3-v5`）
+> 目前版本：`v1.3.0-m3`（資產版號 `20261228f`，SW Cache：`gmail-visual-pwa-m3-v6`）
 
 ---
 
@@ -47,7 +47,7 @@
 ## 3. 待 Nelson 協助之真實帳號驗證項目（可選）
 
 1. 在 Google Cloud Console 的 OAuth consent screen 確認已加入 `https://www.googleapis.com/auth/gmail.modify`（若先前僅勾 `gmail.readonly`）。
-2. 重新整理 https://leeyitse.github.io/gmail-visual-app/ 取得 `v1.3.0-m3`（`20261228e`），實測：
+2. 重新整理 https://leeyitse.github.io/gmail-visual-app/ 取得 `v1.3.0-m3`（`20261228f`），實測：
    - 點信件標題於新分頁開啟正確帳號之 Gmail 原信
    - 設定頁檢視「這台裝置暫存大小」
    - 依需求點選「授權整理權限」體驗安全閘門與一鍵復原（亦可維持唯讀或先用 `?demo=1` 模擬演練）。

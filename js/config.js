@@ -7,7 +7,7 @@
  * - 永遠不開寄信權限、永遠不開永久刪除權限或完整存取權限
  */
 
-export const ASSET_VERSION = '20261228e';
+export const ASSET_VERSION = '20261228f';
 
 export const APP_CONFIG = Object.freeze({
   APP_NAME: 'Gmail 視覺化管理',

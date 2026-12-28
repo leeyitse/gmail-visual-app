@@ -6,8 +6,8 @@
  * - Access Token 僅存於記憶體，不寫入 localStorage 或 IndexedDB
  */
 
-import { APP_CONFIG, getActiveClientId, isClientIdConfigured } from './config.js?v=20261228e';
-import { getMeta, setMeta } from './db.js?v=20261228e';
+import { APP_CONFIG, getActiveClientId, isClientIdConfigured } from './config.js?v=20261228f';
+import { getMeta, setMeta } from './db.js?v=20261228f';
 
 let tokenClient = null;
 let initializedClientId = null;

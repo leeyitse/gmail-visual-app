@@ -772,6 +772,22 @@
   gap: 6px;
 }
 
+@media (max-width: 960px) {
+  .mobile-filter-trigger {
+    display: inline-flex;
+  }
+
+  .saved-filters-bar {
+    justify-content: space-between;
+  }
+
+  .saved-filters-list {
+    order: 3;
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
+
 /* Mobile Bottom-Sheet Filter Drawer (360px & 390px Safe) */
 .filter-drawer-backdrop {
   position: fixed;
