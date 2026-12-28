@@ -1,29 +1,31 @@
 /**
- * Gmail 視覺化管理 App — Main Controller (Milestone 1: Strictly Read-Only)
+ * Gmail 視覺化管理 App — Main Controller (Milestone 2: Strictly Read-Only Visualization)
  */
 
 import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228b';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228b';
+} from './config.js?v=20261228c';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228c';
 import {
   clearAllCache,
   getAllLabels,
   getAllMessages,
   getAllMeta,
-} from './db.js?v=20261228b';
-import { getTokenState, revokeToken } from './auth.js?v=20261228b';
-import { runGmailSync } from './sync.js?v=20261228b';
+} from './db.js?v=20261228c';
+import { getTokenState, revokeToken } from './auth.js?v=20261228c';
+import { runGmailSync } from './sync.js?v=20261228c';
 import {
   analyzeMessages,
+  buildTreemapGroups,
   CATEGORY_LABELS,
+  filterMessages,
   formatBytes,
   formatDateTime,
   generateExportSummary,
-} from './analyzer.js?v=20261228b';
-import { createMockGmailDataset } from './mock-data.js?v=20261228b';
+} from './analyzer.js?v=20261228c';
+import { createMockGmailDataset } from './mock-data.js?v=20261228c';
 
 const state = {
   messages: [],
@@ -34,6 +36,19 @@ const state = {
   activeView: 'overview',
   mobileTab: 'overview',
   exportFormat: 'markdown',
+  treemapMode: 'sender', // 'sender' | 'category'
+  filters: {
+    query: '',
+    status: 'all',
+    type: 'all',
+    time: 'all',
+    size: 'all',
+    senderEmail: '',
+    senderLabel: '',
+    riskKind: '',
+    year: null,
+  },
+  selectedIds: new Set(),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -119,6 +134,38 @@ function switchView(viewName, mobileTab = null, scrollTargetId = null) {
   }
 }
 
+function syncFilterInputsFromState() {
+  const f = state.filters;
+  if ($('filter-search-input')) $('filter-search-input').value = f.query;
+  if ($('filter-status')) $('filter-status').value = f.status;
+  if ($('filter-type')) $('filter-type').value = f.type;
+  if ($('filter-time')) $('filter-time').value = f.time;
+  if ($('filter-size')) $('filter-size').value = f.size;
+}
+
+function resetAllFilters() {
+  state.filters = {
+    query: '',
+    status: 'all',
+    type: 'all',
+    time: 'all',
+    size: 'all',
+    senderEmail: '',
+    senderLabel: '',
+    riskKind: '',
+    year: null,
+  };
+  syncFilterInputsFromState();
+  renderAll();
+}
+
+function jumpToMessageListWithFilters(patch) {
+  state.filters = { ...state.filters, ...patch };
+  syncFilterInputsFromState();
+  switchView('overview', 'cleanup', 'section-messages');
+  renderAll();
+}
+
 function renderSyncProgress(info = {}) {
   const banner = $('sync-progress-banner');
   if (!banner) return;
@@ -131,8 +178,8 @@ function renderSyncProgress(info = {}) {
   if (stageBadge) {
     stageBadge.textContent = isWaiting
       ? info.waitType === 'backoff'
-        ? `限速退避重試 (${info.attempt || 1}/${info.maxRetries || APP_CONFIG.SYNC_MAX_RETRIES})`
-        : '配額節流等候'
+        ? `溫和退避 (${info.attempt || 1}/${info.maxRetries || APP_CONFIG.SYNC_MAX_RETRIES})`
+        : '配額平穩等候'
       : info.stageLabel || '同步中';
     stageBadge.className = isWaiting ? 'tag warn' : 'tag accent';
   }
@@ -151,11 +198,8 @@ function renderSyncProgress(info = {}) {
   }
 
   const pct = Math.max(0, Math.min(100, Math.round(Number(info.percent ?? 0))));
-  const pctText = $('sync-percent-text');
-  if (pctText) pctText.textContent = `${pct}%`;
-
-  const track = $('sync-progress-track');
-  if (track) track.setAttribute('aria-valuenow', String(pct));
+  if ($('sync-percent-text')) $('sync-percent-text').textContent = `${pct}%`;
+  if ($('sync-progress-track')) $('sync-progress-track').setAttribute('aria-valuenow', String(pct));
 
   const fill = $('sync-progress-fill');
   if (fill) {
@@ -163,16 +207,17 @@ function renderSyncProgress(info = {}) {
     fill.classList.toggle('waiting', isWaiting);
   }
 
-  const msgEl = $('sync-progress-msg');
-  if (msgEl && info.message) {
-    msgEl.textContent = info.message;
+  if ($('sync-progress-msg') && info.message) {
+    $('sync-progress-msg').textContent = info.message;
   }
 
   const quotaEl = $('sync-quota-text');
   if (quotaEl) {
     const used = Number(info.usedUnitsInWindow || 0);
     const max = Number(info.maxUnitsPerMinute || APP_CONFIG.SYNC_MAX_UNITS_PER_MINUTE);
-    quotaEl.textContent = `本分鐘配額：${used.toLocaleString()} / ${max.toLocaleString()} units（安全節流中）`;
+    const qPct = info.quotaPercent != null ? info.quotaPercent : Math.min(100, Math.round((used / Math.max(1, max)) * 100));
+    const speed = info.estimatedMessagesPerMin ? ` · 約 ${info.estimatedMessagesPerMin} 封/分鐘` : '';
+    quotaEl.textContent = `節流配額：${qPct}%（${used.toLocaleString()} / ${max.toLocaleString()} units）${speed}`;
   }
 
   const resumeNote = $('sync-resume-note');
@@ -203,8 +248,6 @@ function renderResumeBanner(activeMeta) {
     total > 0
       ? `上次同步尚未完成（已保留 ${completed.toLocaleString()} / ${total.toLocaleString()} 封進度）`
       : '上次同步尚未完成（已保留清單分頁進度）';
-  $('resume-checkpoint-desc').textContent =
-    '點右側「從斷點繼續同步」會直接接續未完成的部分，不會重頭抓取也不會重複消耗配額。';
 }
 
 function renderStatusHeader(activeMeta) {
@@ -233,7 +276,7 @@ function renderStatusHeader(activeMeta) {
 
   if (state.isSyncing) {
     statusDot.className = 'status-dot syncing';
-    statusText.textContent = '節流同步中…';
+    statusText.textContent = '平穩同步中…';
   } else if (!online) {
     statusDot.className = 'status-dot offline';
     statusText.textContent = activeMeta.lastSyncAt
@@ -285,14 +328,325 @@ function renderStatusHeader(activeMeta) {
   }
 }
 
+function renderTreemap(messages, stats) {
+  $('panel-total-size-badge').textContent = `總計 ${formatBytes(stats.totalBytes)}`;
+  const stage = $('treemap-stage');
+  const groups = buildTreemapGroups(messages, state.treemapMode);
+
+  document.querySelectorAll('[data-treemap-mode]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.treemapMode === state.treemapMode);
+  });
+
+  if (groups.length === 0) {
+    stage.style.gridTemplateColumns = '1fr';
+    stage.innerHTML = '<div class="card-subtitle">尚未同步資料，請登入同步或開啟模擬預覽。</div>';
+  } else {
+    const col1 = [groups[0]].filter(Boolean);
+    const col2 = [groups[1], groups[2]].filter(Boolean);
+    const col3 = groups.slice(3, 6);
+    const cols = [col1, col2, col3].filter((c) => c.length > 0);
+
+    const colWeights = cols.map((c) => Math.max(24, c.reduce((s, item) => s + item.pct, 0)));
+    stage.style.gridTemplateColumns = window.innerWidth <= 960
+      ? '1fr'
+      : colWeights.map((w) => `minmax(0, ${w}fr)`).join(' ');
+
+    stage.innerHTML = cols
+      .map((col) => {
+        const blocks = col
+          .map((item) => {
+            const flexVal = Math.max(22, item.pct);
+            return `
+              <button
+                class="tm-block ${item.toneClass}"
+                type="button"
+                style="flex: ${flexVal};"
+                data-tm-type="${escapeHtml(item.filterType)}"
+                data-tm-value="${escapeHtml(item.filterValue)}"
+                data-tm-label="${escapeHtml(item.label)}"
+              >
+                <div class="tm-top">
+                  <span class="tm-name">${escapeHtml(item.label)}</span>
+                  <span class="tm-pct tabular">${item.pct}%</span>
+                </div>
+                <div class="tm-bottom">
+                  <div class="tm-size tabular">${formatBytes(item.bytes)}</div>
+                  <div class="tm-sub tabular">${item.count.toLocaleString()} 封</div>
+                </div>
+              </button>
+            `;
+          })
+          .join('');
+        return `<div class="treemap-col">${blocks}</div>`;
+      })
+      .join('');
+  }
+
+  // Render Equal-Width Aligned Category Grid (Nelson Requirement)
+  const catGrid = $('category-equal-grid');
+  if (stats.categories.length === 0) {
+    catGrid.innerHTML = '<div class="card-subtitle">尚無分類統計。</div>';
+  } else {
+    catGrid.innerHTML = stats.categories
+      .map((c) => {
+        const isActive = state.filters.type === c.key;
+        return `
+          <button
+            class="cat-grid-card ${isActive ? 'active' : ''}"
+            type="button"
+            data-cat-filter="${escapeHtml(c.key)}"
+          >
+            <span class="cat-grid-name">${escapeHtml(c.label)}</span>
+            <span class="cat-grid-meta tabular">${c.count.toLocaleString()} 封 · ${formatBytes(c.bytes)}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+}
+
+function renderRiskLists(stats) {
+  const rd = stats.riskDetails;
+  $('panel-risk-alert-badge').textContent = `${rd.totalAlerts} 警示`;
+  const stack = $('risk-group-stack');
+
+  const renderMessageItems = (items, emptyText, riskKind) => {
+    if (items.length === 0) {
+      return `<div class="card-subtitle">${emptyText}</div>`;
+    }
+    return `
+      <div class="risk-item-list">
+        ${items
+          .map(
+            (item) => `
+          <button class="risk-item-btn" type="button" data-risk-filter="${escapeHtml(riskKind)}">
+            <div class="risk-item-main">
+              <div class="risk-item-subject">${escapeHtml(item.subject)}</div>
+              <div class="risk-item-reason">${escapeHtml(item.senderName)} · ${escapeHtml(item.reason)}</div>
+            </div>
+            <div class="risk-item-right tabular">${formatBytes(item.sizeEstimate)}</div>
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+  };
+
+  const promoRows =
+    rd.promotions.senders.length === 0
+      ? '<div class="card-subtitle">目前沒有偵測到促銷寄件者。</div>'
+      : `
+      <div class="risk-item-list">
+        ${rd.promotions.senders
+          .map(
+            (s, idx) => `
+          <button
+            class="risk-item-btn"
+            type="button"
+            data-promo-sender="${escapeHtml(s.email)}"
+            data-promo-label="${escapeHtml(s.name)}"
+          >
+            <div class="risk-item-main">
+              <div class="risk-item-subject">#${idx + 1} ${escapeHtml(s.name)}</div>
+              <div class="risk-item-reason">${escapeHtml(s.reason)}</div>
+            </div>
+            <div class="risk-item-right tabular">${s.count} 封 · ${formatBytes(s.bytes)}</div>
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+    `;
+
+  stack.innerHTML = `
+    <div class="risk-group-box danger">
+      <div class="risk-group-head">
+        <div>
+          <div class="risk-group-title">疑似釣魚／驗證異常</div>
+          <div class="risk-group-stat tabular">${rd.phishing.count} 封 · ${formatBytes(rd.phishing.bytes)}</div>
+        </div>
+        <button class="btn btn-sm" type="button" data-risk-filter="phishing">看清單</button>
+      </div>
+      ${renderMessageItems(rd.phishing.items, '未發現疑似釣魚或寄件驗證失敗的信件。', 'phishing')}
+    </div>
+
+    <div class="risk-group-box warn">
+      <div class="risk-group-head">
+        <div>
+          <div class="risk-group-title">含可疑附件</div>
+          <div class="risk-group-stat tabular">${rd.suspiciousAttachments.count} 封 · ${formatBytes(rd.suspiciousAttachments.bytes)}</div>
+        </div>
+        <button class="btn btn-sm" type="button" data-risk-filter="suspicious_attachment">看清單</button>
+      </div>
+      ${renderMessageItems(rd.suspiciousAttachments.items, '未發現含壓縮檔、網頁檔或執行檔的可疑附件。', 'suspicious_attachment')}
+    </div>
+
+    <div class="risk-group-box info">
+      <div class="risk-group-head">
+        <div>
+          <div class="risk-group-title">促銷寄件者排行</div>
+          <div class="risk-group-stat tabular">共 ${rd.promotions.count} 封 · ${formatBytes(rd.promotions.bytes)}</div>
+        </div>
+        <button class="btn btn-sm" type="button" data-risk-filter="promotion">看全部促銷</button>
+      </div>
+      ${promoRows}
+    </div>
+  `;
+}
+
+function renderDormantYearChart(stats) {
+  $('timeline-dormant-badge').textContent = `超過 1 年：${stats.dormantCount.toLocaleString()} 封 · ${formatBytes(stats.dormantBytes)}`;
+  const chart = $('timeline-chart');
+
+  if (!stats.yearChart || stats.yearChart.length === 0) {
+    chart.innerHTML = '<div class="card-subtitle">尚未同步資料。</div>';
+    return;
+  }
+
+  chart.innerHTML = stats.yearChart
+    .map((y) => {
+      const isActive = state.filters.year === y.year;
+      return `
+        <button
+          class="timeline-col-btn ${isActive ? 'active' : ''}"
+          type="button"
+          data-year-filter="${y.year}"
+          aria-pressed="${isActive}"
+        >
+          <span class="timeline-size tabular">${formatBytes(y.bytes)}</span>
+          <div class="timeline-bar-wrap">
+            <div class="timeline-bar ${y.ageTier}" style="height: ${y.heightPct}%;"></div>
+          </div>
+          <span class="timeline-year tabular">${y.year}</span>
+          <span class="timeline-count tabular">${y.count.toLocaleString()} 封</span>
+        </button>
+      `;
+    })
+    .join('');
+}
+
+function renderFilteredMessageList(messages) {
+  const { filtered, totalCount, totalBytes, activeChips } = filterMessages(messages, state.filters);
+
+  $('msg-list-count-badge').textContent = `符合 ${totalCount.toLocaleString()} 封 · ${formatBytes(totalBytes)}`;
+
+  // Active Filter Chips
+  const chipsRow = $('active-filter-chips');
+  if (activeChips.length === 0) {
+    chipsRow.hidden = true;
+    chipsRow.innerHTML = '';
+  } else {
+    chipsRow.hidden = false;
+    chipsRow.innerHTML = activeChips
+      .map(
+        (c) => `
+        <span class="active-filter-chip">
+          <span>${escapeHtml(c.label)}</span>
+          <button type="button" data-remove-chip="${escapeHtml(c.key)}" aria-label="移除 ${escapeHtml(c.label)}">×</button>
+        </span>
+      `
+      )
+      .join('');
+  }
+
+  const allMatchedSelected =
+    filtered.length > 0 && filtered.every((m) => state.selectedIds.has(m.id));
+  const selectAllBtn = $('btn-select-all-matched');
+  if (selectAllBtn) {
+    selectAllBtn.textContent = allMatchedSelected ? '取消全選結果' : `全選符合結果（${totalCount}）`;
+  }
+  const headerChk = $('chk-table-header-all');
+  if (headerChk) {
+    headerChk.checked = allMatchedSelected;
+  }
+
+  const previewItems = filtered.slice(0, 60);
+  const tbody = $('msg-table-body');
+  const mobileList = $('msg-mobile-list');
+
+  if (previewItems.length === 0) {
+    const emptyMsg = messages.length === 0 ? '尚未同步信件資料。' : '沒有符合目前篩選條件的信件，請調整或清除條件。';
+    tbody.innerHTML = `<tr><td colspan="6" class="card-subtitle">${emptyMsg}</td></tr>`;
+    mobileList.innerHTML = `<div class="card-subtitle">${emptyMsg}</div>`;
+  } else {
+    const buildStatusTags = (m) => {
+      const tags = [];
+      if (m.isUnread) tags.push('<span class="tag accent">未讀</span>');
+      if (m.isStarred) tags.push('<span class="tag warn">★ 星號</span>');
+      if (m.riskLevel === 'phishing') tags.push('<span class="tag danger">疑似釣魚</span>');
+      else if (m.riskLevel === 'suspicious_attachment') tags.push('<span class="tag warn">可疑附件</span>');
+      else if (m.category === 'promotions') tags.push('<span class="tag">促銷</span>');
+      else tags.push(`<span class="tag">${escapeHtml(CATEGORY_LABELS[m.category] || '一般')}</span>`);
+      if (m.hasAttachment) tags.push(`<span class="tag">📎 ${m.attachmentCount}</span>`);
+      return tags.join(' ');
+    };
+
+    tbody.innerHTML = previewItems
+      .map((m) => {
+        const checked = state.selectedIds.has(m.id) ? 'checked' : '';
+        return `
+          <tr>
+            <td><input class="msg-checkbox" type="checkbox" data-msg-select="${escapeHtml(m.id)}" ${checked} aria-label="選取信件" /></td>
+            <td>
+              <div style="font-weight: 600;">${escapeHtml(m.senderName)}</div>
+              <div style="font-size: 12px; color: var(--text-muted);">${escapeHtml(m.senderEmail)}</div>
+            </td>
+            <td>
+              <div class="msg-subject ${m.isUnread ? 'unread' : ''}">${escapeHtml(m.subject)}</div>
+              <div class="msg-snippet">${escapeHtml(m.snippet)}</div>
+            </td>
+            <td><div style="display: flex; gap: 5px; flex-wrap: wrap;">${buildStatusTags(m)}</div></td>
+            <td class="tabular" style="white-space: nowrap;">${formatDateTime(m.dateIso).slice(0, 10)}</td>
+            <td class="tabular" style="white-space: nowrap; font-weight: 600;">${formatBytes(m.sizeEstimate)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    // Mobile 3-line stacked cards
+    mobileList.innerHTML = previewItems
+      .map((m) => {
+        const checked = state.selectedIds.has(m.id) ? 'checked' : '';
+        return `
+          <article class="msg-mobile-item">
+            <div class="msg-mobile-line1-row">
+              <input class="msg-checkbox" type="checkbox" data-msg-select="${escapeHtml(m.id)}" ${checked} aria-label="選取信件" style="margin-top: 2px;" />
+              <div class="msg-mobile-line1">${escapeHtml(m.subject)}</div>
+            </div>
+            <div class="msg-mobile-line2">
+              <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(m.senderName)}</span>
+              <strong class="tabular" style="flex-shrink: 0;">${formatBytes(m.sizeEstimate)}</strong>
+            </div>
+            <div class="msg-mobile-line3">
+              <span style="display: inline-flex; gap: 5px; flex-wrap: wrap;">${buildStatusTags(m)}</span>
+              <span class="tabular">${formatDateTime(m.dateIso).slice(0, 10)}</span>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  // Selection Summary Bar (M2 Read-Only)
+  const selectedMessages = messages.filter((m) => state.selectedIds.has(m.id));
+  const selBar = $('selection-summary-bar');
+  if (selectedMessages.length === 0) {
+    selBar.hidden = true;
+  } else {
+    selBar.hidden = false;
+    const selBytes = selectedMessages.reduce((s, m) => s + Math.max(0, Number(m.sizeEstimate || 0)), 0);
+    $('selection-summary-text').textContent = `已選取 ${selectedMessages.length.toLocaleString()} 封信件 · 合計 ${formatBytes(selBytes)}`;
+  }
+}
+
 function renderOverview(messages) {
   const stats = analyzeMessages(messages);
-  const hasData = messages.length > 0;
-
-  $('overview-empty-banner').hidden = hasData;
+  $('overview-empty-banner').hidden = messages.length > 0;
 
   $('nav-pill-storage').textContent = formatBytes(stats.totalBytes);
   $('nav-pill-risk').textContent = `${stats.riskSummary.totalAlerts} 警示`;
+  $('nav-pill-dormant').textContent = `${stats.dormantCount.toLocaleString()} 封`;
   $('nav-pill-total').textContent = `${stats.totalCount.toLocaleString()} 封`;
 
   $('kpi-unread').innerHTML = `${stats.unreadCount.toLocaleString()} <span class="unit">封</span>`;
@@ -312,106 +666,10 @@ function renderOverview(messages) {
   $('kpi-dormant-count').innerHTML = `${stats.dormantCount.toLocaleString()} <span class="unit">封</span>`;
   $('kpi-dormant-sub').textContent = `超過 1 年 · ${formatBytes(stats.dormantBytes)}`;
 
-  $('panel-total-size-badge').textContent = `總計 ${formatBytes(stats.totalBytes)}`;
-  const senderContainer = $('sender-bar-list');
-  if (stats.topSenders.length === 0) {
-    senderContainer.innerHTML = '<div class="card-subtitle">尚未同步資料，請登入同步或開啟模擬預覽。</div>';
-  } else {
-    const maxBytes = Math.max(1, stats.topSenders[0].bytes);
-    senderContainer.innerHTML = stats.topSenders
-      .slice(0, 6)
-      .map((s) => {
-        const pct = Math.max(4, Math.round((s.bytes / maxBytes) * 100));
-        return `
-          <div class="sender-bar-item">
-            <div class="sender-bar-top">
-              <div class="sender-name-wrap">
-                ${escapeHtml(s.name)}<span class="sender-sub-email">${escapeHtml(s.email)}</span>
-              </div>
-              <div class="sender-metrics tabular">${formatBytes(s.bytes)} · ${s.count} 封</div>
-            </div>
-            <div class="sender-bar-track">
-              <div class="sender-bar-fill" style="width: ${pct}%;"></div>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-  }
-
-  $('panel-risk-alert-badge').textContent = `${stats.riskSummary.totalAlerts} 警示`;
-  $('risk-phishing-count').textContent = stats.riskSummary.phishingCount.toLocaleString();
-  $('risk-attach-count').textContent = stats.riskSummary.suspiciousAttachmentCount.toLocaleString();
-  $('risk-promo-count').textContent = stats.riskSummary.promotionCount.toLocaleString();
-
-  const catRow = $('category-chip-row');
-  catRow.innerHTML = stats.categories
-    .map(
-      (c) =>
-        `<span class="cat-chip"><strong>${escapeHtml(c.label)}</strong><span class="tabular">${c.count} 封 · ${formatBytes(c.bytes)}</span></span>`
-    )
-    .join('');
-
-  $('msg-list-count-badge').textContent = `${stats.totalCount.toLocaleString()} 封`;
-  const previewItems = messages.slice(0, 30);
-
-  const tbody = $('msg-table-body');
-  const mobileList = $('msg-mobile-list');
-
-  if (previewItems.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" class="card-subtitle">尚未同步信件資料。</td></tr>';
-    mobileList.innerHTML = '<div class="card-subtitle">尚未同步信件資料。</div>';
-    return;
-  }
-
-  function buildStatusTags(m) {
-    const tags = [];
-    if (m.isUnread) tags.push('<span class="tag accent">未讀</span>');
-    if (m.riskLevel === 'phishing') tags.push('<span class="tag danger">疑似釣魚</span>');
-    else if (m.riskLevel === 'suspicious_attachment') tags.push('<span class="tag warn">可疑附件</span>');
-    else if (m.category === 'promotions') tags.push('<span class="tag">促銷</span>');
-    else tags.push(`<span class="tag">${escapeHtml(CATEGORY_LABELS[m.category] || '一般')}</span>`);
-    if (m.hasAttachment) tags.push(`<span class="tag">📎 ${m.attachmentCount}</span>`);
-    return tags.join(' ');
-  }
-
-  tbody.innerHTML = previewItems
-    .map(
-      (m) => `
-      <tr>
-        <td>
-          <div style="font-weight: 600;">${escapeHtml(m.senderName)}</div>
-          <div style="font-size: 12px; color: var(--text-muted);">${escapeHtml(m.senderEmail)}</div>
-        </td>
-        <td>
-          <div class="msg-subject ${m.isUnread ? 'unread' : ''}">${escapeHtml(m.subject)}</div>
-          <div class="msg-snippet">${escapeHtml(m.snippet)}</div>
-        </td>
-        <td><div style="display: flex; gap: 5px; flex-wrap: wrap;">${buildStatusTags(m)}</div></td>
-        <td class="tabular" style="white-space: nowrap;">${formatDateTime(m.dateIso).slice(0, 10)}</td>
-        <td class="tabular" style="white-space: nowrap; font-weight: 600;">${formatBytes(m.sizeEstimate)}</td>
-      </tr>
-    `
-    )
-    .join('');
-
-  mobileList.innerHTML = previewItems
-    .map(
-      (m) => `
-      <article class="msg-mobile-item">
-        <div class="msg-mobile-line1">${escapeHtml(m.subject)}</div>
-        <div class="msg-mobile-line2">
-          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(m.senderName)}</span>
-          <strong class="tabular" style="flex-shrink: 0;">${formatBytes(m.sizeEstimate)}</strong>
-        </div>
-        <div class="msg-mobile-line3">
-          <span style="display: inline-flex; gap: 5px; flex-wrap: wrap;">${buildStatusTags(m)}</span>
-          <span class="tabular">${formatDateTime(m.dateIso).slice(0, 10)}</span>
-        </div>
-      </article>
-    `
-    )
-    .join('');
+  renderTreemap(messages, stats);
+  renderRiskLists(stats);
+  renderDormantYearChart(stats);
+  renderFilteredMessageList(messages);
 }
 
 function renderVerifyAndSettings(messages, labels, meta) {
@@ -478,8 +736,8 @@ function renderVerifyAndSettings(messages, labels, meta) {
   $('input-default-client-id').value = APP_CONFIG.DEFAULT_CLIENT_ID;
   $('input-override-client-id').value = getClientIdOverride();
   $('settings-permission-status').textContent = tokenState.isValid
-    ? 'M1 唯讀已授權（gmail.readonly）'
-    : 'M1 唯讀（尚未授權）';
+    ? 'M2 唯讀已授權（gmail.readonly）'
+    : 'M2 唯讀（尚未授權）';
   $('settings-cache-count').textContent = `${state.messages.length.toLocaleString()} 封（IndexedDB）`;
 }
 
@@ -524,6 +782,7 @@ async function handleSync({ forceFull = false } = {}) {
     fetched: 0,
     total: 0,
     percent: 1,
+    quotaPercent: 0,
     message: '正在確認 Google 唯讀授權（gmail.readonly）…',
   });
   renderStatusHeader(state.meta);
@@ -603,6 +862,136 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll('[data-kpi-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.kpiFilter;
+      if (kind === 'unread') jumpToMessageListWithFilters({ status: 'unread' });
+      else if (kind === 'has_attachment') jumpToMessageListWithFilters({ type: 'has_attachment' });
+      else if (kind === 'older_1y') jumpToMessageListWithFilters({ time: 'older_1y' });
+    });
+  });
+
+  // Treemap Mode Toggle
+  document.querySelectorAll('[data-treemap-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.treemapMode = btn.dataset.treemapMode;
+      renderAll();
+    });
+  });
+
+  // Event delegation for dynamic M2 interactive elements
+  document.addEventListener('click', (e) => {
+    const tmBtn = e.target.closest('[data-tm-type]');
+    if (tmBtn) {
+      const fType = tmBtn.dataset.tmType;
+      const fVal = tmBtn.dataset.tmValue;
+      const fLabel = tmBtn.dataset.tmLabel;
+      if (fType === 'sender' && fVal) {
+        jumpToMessageListWithFilters({ senderEmail: fVal, senderLabel: fLabel });
+      } else if (fType === 'category' && fVal) {
+        jumpToMessageListWithFilters({ type: fVal });
+      }
+      return;
+    }
+
+    const catBtn = e.target.closest('[data-cat-filter]');
+    if (catBtn) {
+      const cat = catBtn.dataset.catFilter;
+      jumpToMessageListWithFilters({ type: state.filters.type === cat ? 'all' : cat });
+      return;
+    }
+
+    const riskBtn = e.target.closest('[data-risk-filter]');
+    if (riskBtn) {
+      jumpToMessageListWithFilters({ riskKind: riskBtn.dataset.riskFilter });
+      return;
+    }
+
+    const promoBtn = e.target.closest('[data-promo-sender]');
+    if (promoBtn) {
+      jumpToMessageListWithFilters({
+        senderEmail: promoBtn.dataset.promoSender,
+        senderLabel: promoBtn.dataset.promoLabel,
+      });
+      return;
+    }
+
+    const yearBtn = e.target.closest('[data-year-filter]');
+    if (yearBtn) {
+      const yr = Number(yearBtn.dataset.yearFilter);
+      const nextYear = state.filters.year === yr ? null : yr;
+      jumpToMessageListWithFilters({ year: nextYear });
+      return;
+    }
+
+    const removeChipBtn = e.target.closest('[data-remove-chip]');
+    if (removeChipBtn) {
+      const key = removeChipBtn.dataset.removeChip;
+      if (key === 'query') state.filters.query = '';
+      else if (key === 'senderEmail') {
+        state.filters.senderEmail = '';
+        state.filters.senderLabel = '';
+      } else if (key === 'riskKind') state.filters.riskKind = '';
+      else if (key === 'year') state.filters.year = null;
+      else if (key in state.filters) state.filters[key] = 'all';
+      syncFilterInputsFromState();
+      renderAll();
+    }
+  });
+
+  // 4-Axis Filter Inputs
+  $('filter-search-input')?.addEventListener('input', (e) => {
+    state.filters.query = e.target.value;
+    renderFilteredMessageList(getActiveData().messages);
+  });
+  $('filter-status')?.addEventListener('change', (e) => {
+    state.filters.status = e.target.value;
+    renderFilteredMessageList(getActiveData().messages);
+  });
+  $('filter-type')?.addEventListener('change', (e) => {
+    state.filters.type = e.target.value;
+    renderAll();
+  });
+  $('filter-time')?.addEventListener('change', (e) => {
+    state.filters.time = e.target.value;
+    renderFilteredMessageList(getActiveData().messages);
+  });
+  $('filter-size')?.addEventListener('change', (e) => {
+    state.filters.size = e.target.value;
+    renderFilteredMessageList(getActiveData().messages);
+  });
+
+  $('btn-clear-all-filters')?.addEventListener('click', resetAllFilters);
+
+  const toggleSelectAllMatched = () => {
+    const { messages } = getActiveData();
+    const { filtered } = filterMessages(messages, state.filters);
+    const allSelected = filtered.length > 0 && filtered.every((m) => state.selectedIds.has(m.id));
+    if (allSelected) {
+      for (const m of filtered) state.selectedIds.delete(m.id);
+    } else {
+      for (const m of filtered) state.selectedIds.add(m.id);
+    }
+    renderFilteredMessageList(messages);
+  };
+
+  $('btn-select-all-matched')?.addEventListener('click', toggleSelectAllMatched);
+  $('chk-table-header-all')?.addEventListener('change', toggleSelectAllMatched);
+  $('btn-clear-selection')?.addEventListener('click', () => {
+    state.selectedIds.clear();
+    renderFilteredMessageList(getActiveData().messages);
+  });
+
+  // Individual message checkbox delegation
+  document.addEventListener('change', (e) => {
+    const chk = e.target.closest('[data-msg-select]');
+    if (!chk) return;
+    const id = chk.dataset.msgSelect;
+    if (chk.checked) state.selectedIds.add(id);
+    else state.selectedIds.delete(id);
+    renderFilteredMessageList(getActiveData().messages);
+  });
+
   document.querySelectorAll('[data-theme-set]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyTheme(btn.dataset.themeSet);
@@ -631,6 +1020,7 @@ function bindEvents() {
 
   const toggleMock = () => {
     state.isMockMode = !state.isMockMode;
+    state.selectedIds.clear();
     renderAll();
     showToast(
       state.isMockMode
@@ -668,6 +1058,7 @@ function bindEvents() {
     state.messages = [];
     state.labels = [];
     state.meta = {};
+    state.selectedIds.clear();
     state.isMockMode = false;
     renderAll();
     showToast('已清除本機 IndexedDB 暫存資料。', 'safe');
@@ -679,6 +1070,7 @@ function bindEvents() {
     state.messages = [];
     state.labels = [];
     state.meta = {};
+    state.selectedIds.clear();
     state.isMockMode = false;
     renderAll();
     showToast('已登出 Google 帳號並清空本機所有暫存。', 'safe');
@@ -717,10 +1109,10 @@ function bindEvents() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gmail-summary-m1.${ext}`;
+    a.download = `gmail-summary-m2.${ext}`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`已下載 gmail-summary-m1.${ext}。`, 'safe');
+    showToast(`已下載 gmail-summary-m2.${ext}。`, 'safe');
   });
 
   window.addEventListener('online', () => renderAll());
@@ -747,24 +1139,20 @@ async function init() {
 
   renderAll();
 
-  // Optional non-destructive preview of throttled progress + backoff UI (?demo=progress)
   if (demoParam === 'progress') {
     $('sync-progress-banner').hidden = false;
     renderSyncProgress({
-      phase: 'backoff',
-      isWaiting: true,
-      waitType: 'backoff',
-      attempt: 2,
-      maxRetries: APP_CONFIG.SYNC_MAX_RETRIES,
-      remainingSec: 8,
+      phase: 'details',
       stageLabel: '分批讀取信件明細',
-      fetched: 342,
+      fetched: 480,
       total: 1000,
-      percent: 34,
-      usedUnitsInWindow: 1715,
+      percent: 48,
+      usedUnitsInWindow: 1250,
       maxUnitsPerMinute: APP_CONFIG.SYNC_MAX_UNITS_PER_MINUTE,
-      resumed: true,
-      message: 'Google 限制速度，正在等候 8 秒後自動繼續（第 2 / 6 次重試）…',
+      quotaPercent: 63,
+      estimatedMessagesPerMin: 270,
+      resumed: false,
+      message: '已讀取 480 / 1,000 封信件（48%）…',
     });
   }
 }

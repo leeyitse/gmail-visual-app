@@ -1,20 +1,19 @@
 /**
- * Gmail Read-Only Sync Engine — Quota-Throttled, Backoff-Resilient & Resumable (M1)
+ * Gmail Read-Only Sync Engine — Calibrated Steady Pacing, Gentle Backoff & Resumable (M2)
  *
  * 嚴格唯讀保證：
  * - 全程僅發送 HTTP GET 請求至 Gmail API v1（絕無 POST / PUT / PATCH / DELETE）
  * - 絕不呼叫寄信或永久刪除端點
  *
  * 節流與續抓保證：
- * - 所有 API 呼叫皆經由 QuotaRateLimiter 控管每分鐘 quota units 用量（上限 9,000 units/min）
- * - 遇 403（Total Query Cost / quota / rateLimitExceeded / userRateLimitExceeded）或 429：
- *   指數退避＋隨機 jitter 自動重試（最多 6 次），期間回報白話文倒數
- * - 每批寫入 IndexedDB 並更新 syncCheckpoint；中斷或重整後再次同步會直接從進度續抓，
- *   全部完成後才更新 historyId 並清除 syncCheckpoint
+ * - 平穩錯開節奏（每 220ms 啟動 1 次請求、最大並發 2、每 10 封寫入斷點），避免突發撞限速
+ * - 校正安全配額上限：2,000 units/min，畫面百分比與實務限速體感一致
+ * - 遇 403/429 採溫和退避（1s 起跳、上限 8s、共用冷卻鎖、連續成功 5 次逐步恢復）
+ * - 全量與 historyId 增量同步皆保留 IndexedDB 斷點，全部完成才更新 historyId
  */
 
-import { APP_CONFIG } from './config.js?v=20261228b';
-import { ensureAccessToken } from './auth.js?v=20261228b';
+import { APP_CONFIG } from './config.js?v=20261228c';
+import { ensureAccessToken } from './auth.js?v=20261228c';
 import {
   getAllMeta,
   getAllMessages,
@@ -23,24 +22,21 @@ import {
   replaceAllMessages,
   setMeta,
   setMetaBatch,
-} from './db.js?v=20261228b';
-import { applyHistoryDelta, normalizeGmailMessage } from './gmail-parser.js?v=20261228b';
+} from './db.js?v=20261228c';
+import { applyHistoryDelta, normalizeGmailMessage } from './gmail-parser.js?v=20261228c';
 import {
   defaultSleep,
   executeWithRetryAndThrottle,
   GMAIL_QUOTA_COSTS,
   QuotaRateLimiter,
   THROTTLE_DEFAULTS,
-} from './rate-limiter.js?v=20261228b';
+} from './rate-limiter.js?v=20261228c';
 
 const MESSAGE_PARTIAL_FIELDS =
   'id,threadId,labelIds,snippet,sizeEstimate,internalDate,' +
   'payload(headers,mimeType,filename,body(size,attachmentId),' +
   'parts(mimeType,filename,body(size,attachmentId),parts(mimeType,filename,body(size,attachmentId))))';
 
-/**
- * Strictly read-only HTTP GET wrapper for Gmail API v1.
- */
 async function gmailGetRaw(path, params, token) {
   const url = new URL(`${APP_CONFIG.GMAIL_API_BASE}${path}`);
   for (const [key, value] of Object.entries(params || {})) {
@@ -108,19 +104,22 @@ function createBrowserStore() {
 }
 
 /**
- * Core resumable, quota-throttled sync engine (injectable dependencies for unit tests).
+ * Core resumable, steady-paced sync engine (injectable dependencies for unit tests).
  */
 export async function runGmailSyncCore({
   apiGet,
   store,
-  limiter = new QuotaRateLimiter({ maxUnitsPerMinute: APP_CONFIG.SYNC_MAX_UNITS_PER_MINUTE }),
+  limiter = new QuotaRateLimiter({
+    maxUnitsPerMinute: APP_CONFIG.SYNC_MAX_UNITS_PER_MINUTE,
+    baseIntervalMs: APP_CONFIG.SYNC_REQUEST_INTERVAL_MS,
+  }),
   forceFull = false,
   maxMessages = APP_CONFIG.DEFAULT_MAX_SCAN_MESSAGES,
-  batchSize = APP_CONFIG.SYNC_BATCH_SIZE,
-  batchConcurrency = APP_CONFIG.SYNC_BATCH_CONCURRENCY,
-  batchDelayMs = APP_CONFIG.SYNC_BATCH_DELAY_MS,
+  checkpointBatchSize = APP_CONFIG.SYNC_CHECKPOINT_BATCH_SIZE,
+  maxConcurrency = APP_CONFIG.SYNC_MAX_CONCURRENCY,
   maxRetries = APP_CONFIG.SYNC_MAX_RETRIES,
   baseBackoffMs = THROTTLE_DEFAULTS.BASE_BACKOFF_MS,
+  backoffMultiplier = THROTTLE_DEFAULTS.BACKOFF_MULTIPLIER,
   maxBackoffMs = THROTTLE_DEFAULTS.MAX_BACKOFF_MS,
   sleepFn = defaultSleep,
   randomFn = Math.random,
@@ -134,6 +133,9 @@ export async function runGmailSyncCore({
     onProgress?.({
       usedUnitsInWindow: limiter.getUsedUnitsInWindow(),
       maxUnitsPerMinute: limiter.maxUnitsPerMinute,
+      quotaPercent: limiter.getQuotaPercent(),
+      estimatedMessagesPerMin: limiter.getEstimatedMessagesPerMin(),
+      currentIntervalMs: limiter.currentIntervalMs,
       ...payload,
     });
   };
@@ -146,6 +148,7 @@ export async function runGmailSyncCore({
         limiter,
         maxRetries,
         baseBackoffMs,
+        backoffMultiplier,
         maxBackoffMs,
         sleepFn,
         randomFn,
@@ -213,36 +216,42 @@ export async function runGmailSyncCore({
   let nextHistoryId = String(profile.historyId || '');
 
   /**
-   * Helper: fetches a list of pending message IDs in throttled batches,
-   * persisting every batch to IndexedDB and updating the checkpoint.
+   * Fetches pending message IDs using a steady staggered worker pool (maxConcurrency = 2),
+   * flushing to IndexedDB & updating checkpoint every `checkpointBatchSize` messages.
    */
   async function fetchPendingMessageDetails(allIds, checkpoint, stageLabel) {
     const completedSet = new Set(checkpoint.completedIds || []);
     const pendingIds = allIds.filter((id) => !completedSet.has(id));
     const totalCount = allIds.length;
-    let completedCount = completedSet.size;
     const newlyFetchedMap = new Map();
-
-    const effectiveBatchSize = Math.max(1, Math.min(batchSize, batchConcurrency));
+    const safeConcurrency = Math.max(1, maxConcurrency);
+    const flushEvery = Math.max(1, checkpointBatchSize);
 
     emitProgress({
       phase: 'details',
       stageLabel,
-      fetched: completedCount,
+      fetched: completedSet.size,
       total: totalCount,
-      percent: totalCount > 0 ? Math.min(98, Math.round((completedCount / totalCount) * 100)) : 95,
+      percent: totalCount > 0 ? Math.min(98, Math.round((completedSet.size / totalCount) * 100)) : 95,
       resumed,
       message:
-        completedCount > 0
-          ? `從上次進度續抓中：已完成 ${completedCount.toLocaleString()} / ${totalCount.toLocaleString()} 封…`
-          : `準備分批讀取 ${totalCount.toLocaleString()} 封信件明細（每批 ${effectiveBatchSize} 封）…`,
+        completedSet.size > 0
+          ? `從上次斷點續抓中：已完成 ${completedSet.size.toLocaleString()} / ${totalCount.toLocaleString()} 封…`
+          : `正在以平穩節奏讀取 ${totalCount.toLocaleString()} 封信件明細…`,
     });
 
-    for (let i = 0; i < pendingIds.length; i += effectiveBatchSize) {
-      const chunk = pendingIds.slice(i, i + effectiveBatchSize);
+    // Process in checkpoint groups so an error aborts cleanly while preserving completed groups
+    for (let groupStart = 0; groupStart < pendingIds.length; groupStart += flushEvery) {
+      const groupIds = pendingIds.slice(groupStart, groupStart + flushEvery);
+      const groupMessages = [];
+      const groupCompletedIds = [];
+      let nextIdx = 0;
 
-      const batchResults = await Promise.all(
-        chunk.map(async (id) => {
+      const worker = async () => {
+        while (nextIdx < groupIds.length) {
+          const id = groupIds[nextIdx];
+          nextIdx += 1;
+
           try {
             const raw = await throttledGet(
               `/messages/${encodeURIComponent(id)}`,
@@ -250,61 +259,68 @@ export async function runGmailSyncCore({
               GMAIL_QUOTA_COSTS.MESSAGES_GET,
               {
                 stageLabel,
-                fetched: completedCount,
+                fetched: completedSet.size + groupCompletedIds.length,
                 total: totalCount,
-                percent: totalCount > 0 ? Math.min(98, Math.round((completedCount / totalCount) * 100)) : 95,
+                percent:
+                  totalCount > 0
+                    ? Math.min(98, Math.round(((completedSet.size + groupCompletedIds.length) / totalCount) * 100))
+                    : 95,
                 resumed,
               }
             );
-            return { id, msg: normalizeGmailMessage(raw) };
+            const normalized = normalizeGmailMessage(raw);
+            groupMessages.push(normalized);
+            newlyFetchedMap.set(id, normalized);
+            groupCompletedIds.push(id);
           } catch (err) {
             if (err && err.status === 404) {
-              return { id, msg: null };
+              groupCompletedIds.push(id);
+            } else {
+              // Persist any items already finished inside this group before throwing
+              if (groupMessages.length > 0) {
+                await store.putMessagesBatch(groupMessages);
+              }
+              if (groupCompletedIds.length > 0) {
+                for (const cid of groupCompletedIds) completedSet.add(cid);
+                checkpoint.completedIds = Array.from(completedSet);
+                checkpoint.updatedAt = new Date().toISOString();
+                await store.setMeta('syncCheckpoint', checkpoint);
+              }
+              throw err;
             }
-            throw err;
           }
-        })
-      );
 
-      const toPersist = [];
-      for (const item of batchResults) {
-        completedSet.add(item.id);
-        if (item.msg) {
-          toPersist.push(item.msg);
-          newlyFetchedMap.set(item.id, item.msg);
+          const liveCompleted = completedSet.size + groupCompletedIds.length;
+          const pct = totalCount > 0 ? Math.min(98, Math.round((liveCompleted / totalCount) * 100)) : 98;
+          emitProgress({
+            phase: 'details',
+            stageLabel,
+            fetched: liveCompleted,
+            total: totalCount,
+            percent: pct,
+            resumed,
+            message: `已讀取 ${liveCompleted.toLocaleString()} / ${totalCount.toLocaleString()} 封信件（${pct}%）…`,
+          });
         }
-      }
+      };
 
-      if (toPersist.length > 0) {
-        await store.putMessagesBatch(toPersist);
-      }
+      const workerCount = Math.min(safeConcurrency, groupIds.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
-      completedCount = completedSet.size;
+      if (groupMessages.length > 0) {
+        await store.putMessagesBatch(groupMessages);
+      }
+      for (const cid of groupCompletedIds) completedSet.add(cid);
       checkpoint.completedIds = Array.from(completedSet);
       checkpoint.updatedAt = new Date().toISOString();
       await store.setMeta('syncCheckpoint', checkpoint);
-
-      const pct = totalCount > 0 ? Math.min(98, Math.round((completedCount / totalCount) * 100)) : 98;
-      emitProgress({
-        phase: 'details',
-        stageLabel,
-        fetched: completedCount,
-        total: totalCount,
-        percent: pct,
-        resumed,
-        message: `已讀取 ${completedCount.toLocaleString()} / ${totalCount.toLocaleString()} 封信件（${pct}%）…`,
-      });
-
-      if (i + effectiveBatchSize < pendingIds.length && batchDelayMs > 0) {
-        await sleepFn(batchDelayMs);
-      }
     }
 
     return newlyFetchedMap;
   }
 
   // =========================================================================
-  // PATH A: Incremental Sync via historyId (with resume checkpoint)
+  // PATH A: Incremental Sync via historyId
   // =========================================================================
   if (mode === 'incremental') {
     const checkpoint = existingCheckpoint
@@ -381,10 +397,6 @@ export async function runGmailSyncCore({
 
         checkpoint.updatedAt = new Date().toISOString();
         await store.setMeta('syncCheckpoint', checkpoint);
-
-        if (!checkpoint.historyDone && batchDelayMs > 0) {
-          await sleepFn(batchDelayMs);
-        }
       }
 
       const newlyFetchedMap = await fetchPendingMessageDetails(
@@ -393,7 +405,6 @@ export async function runGmailSyncCore({
         '增量同步新信件'
       );
 
-      // Include any already-persisted messages from earlier resumed batches
       const existingMessages = (await store.getAllMessages()) || [];
       for (const msg of existingMessages) {
         if (checkpoint.addedIds.includes(msg.id) && !newlyFetchedMap.has(msg.id)) {
@@ -411,7 +422,7 @@ export async function runGmailSyncCore({
       if (err && err.status === 404) {
         mode = 'full';
         resumed = false;
-        fallbackReason = 'historyId 已過期，已自動改為全量節流掃描';
+        fallbackReason = 'historyId 已過期，已自動改為全量平穩掃描';
         await store.setMeta('syncCheckpoint', null);
       } else {
         throw err;
@@ -420,7 +431,7 @@ export async function runGmailSyncCore({
   }
 
   // =========================================================================
-  // PATH B: Full Scan (with pageToken & message-detail resume checkpoint)
+  // PATH B: Full Scan
   // =========================================================================
   if (mode === 'full') {
     const checkpoint =
@@ -494,10 +505,6 @@ export async function runGmailSyncCore({
 
       checkpoint.updatedAt = new Date().toISOString();
       await store.setMeta('syncCheckpoint', checkpoint);
-
-      if (!checkpoint.listingDone && batchDelayMs > 0) {
-        await sleepFn(batchDelayMs);
-      }
     }
 
     await fetchPendingMessageDetails(checkpoint.collectedIds, checkpoint, '分批讀取信件明細');
@@ -532,7 +539,7 @@ export async function runGmailSyncCore({
       threadsTotal: Number(profile.threadsTotal || 0),
     },
     historyId: nextHistoryId,
-    syncCheckpoint: null, // Only cleared after 100% completion
+    syncCheckpoint: null,
     lastSyncAt: syncedAt,
     lastSyncType: mode,
     lastSyncDurationMs: durationMs,
@@ -556,9 +563,6 @@ export async function runGmailSyncCore({
   };
 }
 
-/**
- * Browser entrypoint for Gmail read-only sync.
- */
 export async function runGmailSync({
   forceFull = false,
   maxMessages = APP_CONFIG.DEFAULT_MAX_SCAN_MESSAGES,

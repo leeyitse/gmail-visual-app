@@ -1,8 +1,5 @@
 /**
- * Gmail Analytics & Masked Export Summary Generator (Pure Functions)
- *
- * 計算總覽四卡指標、寄件者容量排行、分類統計、風險信號、久未開啟年份分佈，
- * 並提供預設遮蔽敏感資訊的摘要匯出（Markdown / JSON）。
+ * Gmail Analytics, M2 Visualization Data Builders, 4-Axis Filter & Masked Export (Pure Functions)
  */
 
 export function formatBytes(bytes) {
@@ -47,12 +44,6 @@ export function maskEmail(email = '') {
   return `${maskedLocal}@${maskedDomain}`;
 }
 
-export function maskSubject(subject = '', index = 1) {
-  const str = String(subject || '').trim();
-  if (!str) return `（已遮蔽主旨 #${index}）`;
-  return `${str.slice(0, 2)}***（已遮蔽 #${index}）`;
-}
-
 export const CATEGORY_LABELS = Object.freeze({
   primary: '主要信件',
   promotions: '促銷內容',
@@ -61,6 +52,339 @@ export const CATEGORY_LABELS = Object.freeze({
   forums: '論壇討論',
   other: '其他分類',
 });
+
+export const RISK_FLAG_LABELS = Object.freeze({
+  spam_label: '已標記為垃圾信',
+  auth_fail: '寄件驗證失敗（SPF/DKIM）',
+  phishing_keyword: '主旨含高風險釣魚字眼',
+  risky_attachment: '含壓縮檔或可疑類型附件',
+});
+
+export function describeRiskReasons(msg) {
+  const flags = Array.isArray(msg?.riskFlags) ? msg.riskFlags : [];
+  if (flags.length > 0) {
+    return flags.map((f) => RISK_FLAG_LABELS[f] || f).join('、');
+  }
+  if (msg?.riskLevel === 'promotion' || msg?.category === 'promotions' || msg?.hasUnsubscribe) {
+    return '促銷分類或含退訂標頭';
+  }
+  return '一般信件';
+}
+
+const TREEMAP_TONES = ['tm-tone-1', 'tm-tone-2', 'tm-tone-3', 'tm-tone-4', 'tm-tone-5', 'tm-tone-6'];
+
+export function buildTreemapGroups(messages = [], mode = 'sender') {
+  const list = Array.isArray(messages) ? messages : [];
+  const totalBytes = list.reduce((sum, m) => sum + Math.max(0, Number(m.sizeEstimate || 0)), 0);
+  if (list.length === 0 || totalBytes <= 0) return [];
+
+  const bucketMap = new Map();
+
+  for (const msg of list) {
+    const size = Math.max(0, Number(msg.sizeEstimate || 0));
+    if (mode === 'category') {
+      const cat = msg.category || 'other';
+      const prev = bucketMap.get(cat) || {
+        key: cat,
+        label: CATEGORY_LABELS[cat] || '其他分類',
+        sublabel: '分類信件',
+        bytes: 0,
+        count: 0,
+        filterType: 'category',
+        filterValue: cat,
+      };
+      prev.bytes += size;
+      prev.count += 1;
+      bucketMap.set(cat, prev);
+    } else {
+      const email = msg.senderEmail || 'unknown@unknown';
+      const prev = bucketMap.get(email) || {
+        key: email,
+        label: msg.senderName || email,
+        sublabel: email,
+        bytes: 0,
+        count: 0,
+        filterType: 'sender',
+        filterValue: email,
+      };
+      prev.bytes += size;
+      prev.count += 1;
+      bucketMap.set(email, prev);
+    }
+  }
+
+  const sorted = Array.from(bucketMap.values()).sort((a, b) => b.bytes - a.bytes);
+  let groups = sorted;
+
+  if (mode === 'sender' && sorted.length > 6) {
+    const top5 = sorted.slice(0, 5);
+    const rest = sorted.slice(5);
+    const restBytes = rest.reduce((s, r) => s + r.bytes, 0);
+    const restCount = rest.reduce((s, r) => s + r.count, 0);
+    groups = [
+      ...top5,
+      {
+        key: '__other_senders__',
+        label: `其他 ${rest.length} 位寄件者`,
+        sublabel: '合併顯示較小容量寄件者',
+        bytes: restBytes,
+        count: restCount,
+        filterType: 'none',
+        filterValue: '',
+      },
+    ];
+  }
+
+  return groups.slice(0, 6).map((g, idx) => ({
+    ...g,
+    pct: Math.max(1, Math.round((g.bytes / totalBytes) * 100)),
+    toneClass: TREEMAP_TONES[idx % TREEMAP_TONES.length],
+  }));
+}
+
+export function buildRiskDetails(messages = []) {
+  const list = Array.isArray(messages) ? messages : [];
+  const phishingItems = [];
+  const suspiciousAttachmentItems = [];
+  const promoSenderMap = new Map();
+
+  let phishingBytes = 0;
+  let suspiciousAttachmentBytes = 0;
+  let promotionCount = 0;
+  let promotionBytes = 0;
+
+  for (const msg of list) {
+    const size = Math.max(0, Number(msg.sizeEstimate || 0));
+
+    if (msg.riskLevel === 'phishing') {
+      phishingBytes += size;
+      phishingItems.push({
+        id: msg.id,
+        senderName: msg.senderName,
+        senderEmail: msg.senderEmail,
+        subject: msg.subject,
+        sizeEstimate: size,
+        reason: describeRiskReasons(msg),
+      });
+    } else if (msg.riskLevel === 'suspicious_attachment') {
+      suspiciousAttachmentBytes += size;
+      suspiciousAttachmentItems.push({
+        id: msg.id,
+        senderName: msg.senderName,
+        senderEmail: msg.senderEmail,
+        subject: msg.subject,
+        sizeEstimate: size,
+        attachmentNames: msg.attachmentNames || [],
+        reason:
+          msg.attachmentNames && msg.attachmentNames.length > 0
+            ? `含可疑附件：${msg.attachmentNames[0]}`
+            : describeRiskReasons(msg),
+      });
+    }
+
+    if (msg.riskLevel === 'promotion' || msg.category === 'promotions' || msg.hasUnsubscribe) {
+      promotionCount += 1;
+      promotionBytes += size;
+      const key = msg.senderEmail || 'unknown@unknown';
+      const prev = promoSenderMap.get(key) || {
+        email: key,
+        name: msg.senderName || key,
+        count: 0,
+        bytes: 0,
+        reason: msg.hasUnsubscribe ? '含退訂標頭之電子報／促銷' : 'Gmail 促銷分類寄件者',
+      };
+      prev.count += 1;
+      prev.bytes += size;
+      promoSenderMap.set(key, prev);
+    }
+  }
+
+  const promoSenders = Array.from(promoSenderMap.values())
+    .sort((a, b) => b.count - a.count || b.bytes - a.bytes)
+    .slice(0, 5);
+
+  return {
+    phishing: {
+      count: phishingItems.length,
+      bytes: phishingBytes,
+      items: phishingItems.slice(0, 5),
+    },
+    suspiciousAttachments: {
+      count: suspiciousAttachmentItems.length,
+      bytes: suspiciousAttachmentBytes,
+      items: suspiciousAttachmentItems.slice(0, 5),
+    },
+    promotions: {
+      count: promotionCount,
+      bytes: promotionBytes,
+      senders: promoSenders,
+    },
+    totalAlerts: phishingItems.length + suspiciousAttachmentItems.length,
+  };
+}
+
+export function buildDormantYearChart(messages = [], nowMs = Date.now()) {
+  const list = Array.isArray(messages) ? messages : [];
+  const currentYear = new Date(nowMs).getFullYear();
+  const oneYearAgoMs = nowMs - 365 * 24 * 60 * 60 * 1000;
+  const yearMap = new Map();
+
+  for (const msg of list) {
+    const ts = Number(msg.internalDate || 0);
+    const yr = Number(msg.year || (ts > 0 ? new Date(ts).getFullYear() : currentYear));
+    const size = Math.max(0, Number(msg.sizeEstimate || 0));
+    const prev = yearMap.get(yr) || {
+      year: yr,
+      count: 0,
+      bytes: 0,
+      dormantCount: 0,
+    };
+    prev.count += 1;
+    prev.bytes += size;
+    if (ts > 0 && ts < oneYearAgoMs) {
+      prev.dormantCount += 1;
+    }
+    yearMap.set(yr, prev);
+  }
+
+  const sorted = Array.from(yearMap.values()).sort((a, b) => a.year - b.year).slice(-7);
+  const maxBytes = Math.max(1, ...sorted.map((y) => y.bytes));
+
+  return sorted.map((y) => {
+    const ageYears = currentYear - y.year;
+    let ageTier = 'recent';
+    if (ageYears >= 5) ageTier = 'old5';
+    else if (ageYears >= 3) ageTier = 'old3';
+    else if (ageYears >= 1) ageTier = 'old1';
+
+    return {
+      ...y,
+      ageTier,
+      isDormantYear: ageYears >= 1,
+      heightPct: Math.max(14, Math.round((y.bytes / maxBytes) * 100)),
+    };
+  });
+}
+
+const FILTER_LABELS = {
+  status: {
+    unread: '狀態：未讀',
+    read: '狀態：已讀',
+    starred: '狀態：已加星號',
+    risk: '狀態：有風險警示',
+  },
+  type: {
+    primary: '類型：主要信件',
+    promotions: '類型：促銷內容',
+    updates: '類型：最新動態',
+    social: '類型：社交網路',
+    forums: '類型：論壇討論',
+    other: '類型：其他分類',
+    has_attachment: '類型：含附件',
+  },
+  time: {
+    '30d': '時間：近 30 天',
+    '1y': '時間：近 1 年內',
+    older_1y: '時間：超過 1 年（久未開啟）',
+    older_3y: '時間：超過 3 年',
+  },
+  size: {
+    gt_5mb: '大小：大於 5 MB',
+    '1mb_5mb': '大小：1–5 MB',
+    '100kb_1mb': '大小：100 KB–1 MB',
+    lt_100kb: '大小：小於 100 KB',
+  },
+  riskKind: {
+    phishing: '風險：疑似釣魚／驗證異常',
+    suspicious_attachment: '風險：含可疑附件',
+    promotion: '風險：促銷／電子報',
+  },
+};
+
+/**
+ * Pure 4-axis + search + drilldown filter engine for Gmail message list.
+ */
+export function filterMessages(messages = [], filters = {}, nowMs = Date.now()) {
+  const list = Array.isArray(messages) ? messages : [];
+  const f = {
+    query: '',
+    status: 'all',
+    type: 'all',
+    time: 'all',
+    size: 'all',
+    senderEmail: '',
+    senderLabel: '',
+    riskKind: '',
+    year: null,
+    ...filters,
+  };
+
+  const q = String(f.query || '').trim().toLowerCase();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const mb = 1024 * 1024;
+  const kb = 1024;
+
+  const filtered = list.filter((m) => {
+    if (q) {
+      const hay = `${m.senderName || ''} ${m.senderEmail || ''} ${m.subject || ''} ${m.snippet || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+
+    if (f.status === 'unread' && !m.isUnread) return false;
+    if (f.status === 'read' && m.isUnread) return false;
+    if (f.status === 'starred' && !m.isStarred) return false;
+    if (f.status === 'risk' && m.riskLevel !== 'phishing' && m.riskLevel !== 'suspicious_attachment') return false;
+
+    if (f.type === 'has_attachment') {
+      if (!m.hasAttachment) return false;
+    } else if (f.type !== 'all') {
+      if ((m.category || 'other') !== f.type) return false;
+    }
+
+    const ts = Number(m.internalDate || 0);
+    if (f.time === '30d' && nowMs - ts > 30 * dayMs) return false;
+    if (f.time === '1y' && nowMs - ts > 365 * dayMs) return false;
+    if (f.time === 'older_1y' && nowMs - ts <= 365 * dayMs) return false;
+    if (f.time === 'older_3y' && nowMs - ts <= 3 * 365 * dayMs) return false;
+
+    const sz = Math.max(0, Number(m.sizeEstimate || 0));
+    if (f.size === 'gt_5mb' && sz <= 5 * mb) return false;
+    if (f.size === '1mb_5mb' && (sz < 1 * mb || sz > 5 * mb)) return false;
+    if (f.size === '100kb_1mb' && (sz < 100 * kb || sz >= 1 * mb)) return false;
+    if (f.size === 'lt_100kb' && sz >= 100 * kb) return false;
+
+    if (f.senderEmail && m.senderEmail !== f.senderEmail) return false;
+
+    if (f.riskKind === 'phishing' && m.riskLevel !== 'phishing') return false;
+    if (f.riskKind === 'suspicious_attachment' && m.riskLevel !== 'suspicious_attachment') return false;
+    if (f.riskKind === 'promotion' && m.riskLevel !== 'promotion' && m.category !== 'promotions' && !m.hasUnsubscribe) {
+      return false;
+    }
+
+    if (f.year != null && Number(m.year) !== Number(f.year)) return false;
+
+    return true;
+  });
+
+  const activeChips = [];
+  if (q) activeChips.push({ key: 'query', label: `關鍵字：「${f.query.trim()}」` });
+  if (f.status !== 'all') activeChips.push({ key: 'status', label: FILTER_LABELS.status[f.status] || f.status });
+  if (f.type !== 'all') activeChips.push({ key: 'type', label: FILTER_LABELS.type[f.type] || f.type });
+  if (f.time !== 'all') activeChips.push({ key: 'time', label: FILTER_LABELS.time[f.time] || f.time });
+  if (f.size !== 'all') activeChips.push({ key: 'size', label: FILTER_LABELS.size[f.size] || f.size });
+  if (f.senderEmail) activeChips.push({ key: 'senderEmail', label: `寄件者：${f.senderLabel || f.senderEmail}` });
+  if (f.riskKind) activeChips.push({ key: 'riskKind', label: FILTER_LABELS.riskKind[f.riskKind] || f.riskKind });
+  if (f.year != null) activeChips.push({ key: 'year', label: `年份：${f.year} 年` });
+
+  const totalBytes = filtered.reduce((sum, m) => sum + Math.max(0, Number(m.sizeEstimate || 0)), 0);
+
+  return {
+    filtered,
+    totalCount: filtered.length,
+    totalBytes,
+    activeChips,
+  };
+}
 
 export function analyzeMessages(messages = [], nowMs = Date.now()) {
   const list = Array.isArray(messages) ? messages : [];
@@ -74,15 +398,8 @@ export function analyzeMessages(messages = [], nowMs = Date.now()) {
   let dormantBytes = 0;
 
   const oneYearAgoMs = nowMs - 365 * 24 * 60 * 60 * 1000;
-
   const senderMap = new Map();
   const categoryMap = new Map();
-  const yearMap = new Map();
-  const promoSenderMap = new Map();
-
-  let phishingCount = 0;
-  let suspiciousAttachmentCount = 0;
-  let promotionCount = 0;
 
   for (const msg of list) {
     const size = Math.max(0, Number(msg.sizeEstimate || 0));
@@ -104,7 +421,6 @@ export function analyzeMessages(messages = [], nowMs = Date.now()) {
       dormantBytes += size;
     }
 
-    // Sender aggregation
     const sKey = msg.senderEmail || 'unknown@unknown';
     const prevSender = senderMap.get(sKey) || {
       email: sKey,
@@ -119,7 +435,6 @@ export function analyzeMessages(messages = [], nowMs = Date.now()) {
     if (msg.isUnread) prevSender.unreadCount += 1;
     senderMap.set(sKey, prevSender);
 
-    // Category aggregation
     const cat = msg.category || 'other';
     const prevCat = categoryMap.get(cat) || {
       key: cat,
@@ -130,40 +445,13 @@ export function analyzeMessages(messages = [], nowMs = Date.now()) {
     prevCat.count += 1;
     prevCat.bytes += size;
     categoryMap.set(cat, prevCat);
-
-    // Year distribution
-    const yr = Number(msg.year || new Date(msg.internalDate || nowMs).getFullYear());
-    const prevYr = yearMap.get(yr) || { year: yr, count: 0, bytes: 0 };
-    prevYr.count += 1;
-    prevYr.bytes += size;
-    yearMap.set(yr, prevYr);
-
-    // Risk signals
-    if (msg.riskLevel === 'phishing') {
-      phishingCount += 1;
-    } else if (msg.riskLevel === 'suspicious_attachment') {
-      suspiciousAttachmentCount += 1;
-    }
-
-    if (msg.riskLevel === 'promotion' || msg.category === 'promotions' || msg.hasUnsubscribe) {
-      promotionCount += 1;
-      const pSender = promoSenderMap.get(sKey) || {
-        email: sKey,
-        name: msg.senderName || sKey,
-        count: 0,
-        bytes: 0,
-      };
-      pSender.count += 1;
-      pSender.bytes += size;
-      promoSenderMap.set(sKey, pSender);
-    }
   }
 
   const topSenders = Array.from(senderMap.values()).sort((a, b) => b.bytes - a.bytes);
   const largestSender = topSenders[0] || null;
   const categories = Array.from(categoryMap.values()).sort((a, b) => b.bytes - a.bytes);
-  const years = Array.from(yearMap.values()).sort((a, b) => a.year - b.year);
-  const topPromoSenders = Array.from(promoSenderMap.values()).sort((a, b) => b.count - a.count);
+  const riskDetails = buildRiskDetails(list);
+  const yearChart = buildDormantYearChart(list, nowMs);
 
   return {
     totalCount,
@@ -176,16 +464,16 @@ export function analyzeMessages(messages = [], nowMs = Date.now()) {
     attachmentTotalBytes,
     dormantCount,
     dormantBytes,
+    riskDetails,
     riskSummary: {
-      phishingCount,
-      suspiciousAttachmentCount,
-      promotionCount,
-      totalAlerts: phishingCount + suspiciousAttachmentCount,
+      phishingCount: riskDetails.phishing.count,
+      suspiciousAttachmentCount: riskDetails.suspiciousAttachments.count,
+      promotionCount: riskDetails.promotions.count,
+      totalAlerts: riskDetails.totalAlerts,
     },
     topSenders: topSenders.slice(0, 8),
     categories,
-    years,
-    topPromoSenders: topPromoSenders.slice(0, 6),
+    yearChart,
   };
 }
 
@@ -209,7 +497,7 @@ export function generateExportSummary(messages, meta = {}, { maskSensitive = tru
     return JSON.stringify(
       {
         app: 'Gmail 視覺化管理 App',
-        milestone: 'M1',
+        milestone: 'M2',
         exportedAt: new Date().toISOString(),
         masked: maskSensitive,
         account: accountText,
@@ -233,7 +521,7 @@ export function generateExportSummary(messages, meta = {}, { maskSensitive = tru
   }
 
   const lines = [
-    '# Gmail 視覺化管理 — 信箱摘要報告（M1 唯讀）',
+    '# Gmail 視覺化管理 — 信箱摘要報告（M2 唯讀）',
     '',
     `- 帳號：${accountText}`,
     `- 上次同步時間：${formatDateTime(meta.lastSyncAt)}`,

@@ -4,7 +4,7 @@
  * 僅於使用者主動切換「模擬資料預覽」時顯示，絕不寫入真實 IndexedDB 快取。
  */
 
-import { normalizeGmailMessage } from './gmail-parser.js?v=20261228b';
+import { normalizeGmailMessage } from './gmail-parser.js?v=20261228c';
 
 function makeRaw({
   id,
@@ -192,6 +192,46 @@ export function createMockGmailDataset() {
       sizeEstimate: 4_750_000,
       labelIds: ['INBOX', 'CATEGORY_UPDATES'],
       attachments: [{ filename: 'Certificate-2021.pdf', size: 4_500_000 }],
+    }),
+    makeRaw({
+      id: 'mock-015',
+      from: '系統備份排程 <archive-bot@nas-home.local>',
+      subject: '2020 年度相簿備份索引與摘要清單',
+      snippet: '年度封存作業已完成，附件為完整索引 PDF。',
+      daysAgo: 2210,
+      sizeEstimate: 8_600_000,
+      labelIds: ['INBOX'],
+      attachments: [{ filename: 'Backup-Index-2020.pdf', size: 8_200_000 }],
+    }),
+    makeRaw({
+      id: 'mock-016',
+      from: '銀行客服中心 <notice@fake-bank-alert.example>',
+      subject: 'Urgent Action Required: Verify your account immediately',
+      snippet: 'Your account will be suspended unless you confirm your password within 12 hours.',
+      daysAgo: 14,
+      sizeEstimate: 82_000,
+      labelIds: ['INBOX', 'UNREAD', 'CATEGORY_UPDATES'],
+      authResults: 'mx.google.com; spf=softfail; dkim=fail; dmarc=fail',
+    }),
+    makeRaw({
+      id: 'mock-017',
+      from: '發票對帳通知 <invoice@unknown-vendor.example>',
+      subject: '請核對本月請款單明細（附壓縮檔）',
+      snippet: '附件為加密壓縮檔，請解壓後點開 HTML 表單核對。',
+      daysAgo: 21,
+      sizeEstimate: 1_250_000,
+      labelIds: ['INBOX', 'UNREAD', 'CATEGORY_PERSONAL'],
+      attachments: [{ filename: 'Payment-Form.html', size: 1_120_000 }],
+    }),
+    makeRaw({
+      id: 'mock-018',
+      from: '旅遊訂房優惠 <promo@trip-deals.example>',
+      subject: '2025 春季早鳥機加酒限時優惠開賣',
+      snippet: '精選日本與歐洲航線限時折扣，會員再享 5% 回饋。',
+      daysAgo: 410,
+      sizeEstimate: 620_000,
+      labelIds: ['INBOX', 'CATEGORY_PROMOTIONS'],
+      listUnsubscribe: '<mailto:unsub@trip-deals.example>',
     }),
   ];
 

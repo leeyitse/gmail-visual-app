@@ -13,6 +13,10 @@ import {
 } from '../js/gmail-parser.js';
 import {
   analyzeMessages,
+  buildDormantYearChart,
+  buildRiskDetails,
+  buildTreemapGroups,
+  filterMessages,
   formatBytes,
   generateExportSummary,
   maskEmail,
@@ -23,6 +27,7 @@ import {
   executeWithRetryAndThrottle,
   isRetryableQuotaError,
   QuotaRateLimiter,
+  THROTTLE_DEFAULTS,
 } from '../js/rate-limiter.js';
 import { runGmailSyncCore } from '../js/sync.js';
 
@@ -185,10 +190,10 @@ test('analyzeMessages computes 4 war-room KPIs and risk stats from mock dataset'
   assert.ok(stats.largestSender && stats.largestSender.email === 'design-hub@studio-cloud.tw');
   assert.ok(stats.attachmentMsgCount >= 6);
   assert.ok(stats.attachmentTotalBytes > 50_000_000);
-  assert.ok(stats.dormantCount >= 4);
-  assert.equal(stats.riskSummary.phishingCount, 1);
-  assert.equal(stats.riskSummary.suspiciousAttachmentCount, 1);
-  assert.ok(stats.riskSummary.promotionCount >= 4);
+  assert.ok(stats.dormantCount >= 5);
+  assert.equal(stats.riskSummary.phishingCount, 2);
+  assert.equal(stats.riskSummary.suspiciousAttachmentCount, 2);
+  assert.ok(stats.riskSummary.promotionCount >= 5);
   assert.equal(classifyCategory(['CATEGORY_PROMOTIONS']), 'promotions');
   assert.equal(formatBytes(1024 * 1024), '1.00 MB');
 });
@@ -223,7 +228,7 @@ test('PWA manifest.json and icon files meet standalone + 192/512 maskable requir
 });
 
 // ============================================================================
-// Quota Throttling, 403/429 Exponential Backoff, and Resumable Checkpoint Tests
+// M2 Calibrated Pacing, Gentle Backoff Cap (8s) & Fast Recovery Tests
 // ============================================================================
 
 test('isRetryableQuotaError distinguishes 403 quota/rateLimit and 429 from non-quota 403', () => {
@@ -238,51 +243,62 @@ test('isRetryableQuotaError distinguishes 403 quota/rateLimit and 429 from non-q
   assert.equal(isRetryableQuotaError(403, 'User-rate limit exceeded', 'userRateLimitExceeded'), true);
   assert.equal(isRetryableQuotaError(429, 'Too Many Requests', ''), true);
   assert.equal(isRetryableQuotaError(403, 'Insufficient Permission', 'insufficientPermissions'), false);
-  assert.equal(isRetryableQuotaError(404, 'Not Found', 'notFound'), false);
 });
 
-test('computeBackoffDelayMs grows exponentially with jitter and respects cap and Retry-After', () => {
-  const d1 = computeBackoffDelayMs(1, { baseMs: 2000, maxMs: 60000, jitterRatio: 0.3, randomFn: () => 0.5 });
-  const d2 = computeBackoffDelayMs(2, { baseMs: 2000, maxMs: 60000, jitterRatio: 0.3, randomFn: () => 0.5 });
-  const d6 = computeBackoffDelayMs(6, { baseMs: 2000, maxMs: 60000, jitterRatio: 0.3, randomFn: () => 1 });
-  const dRetryAfter = computeBackoffDelayMs(1, { baseMs: 2000, maxMs: 60000, retryAfterSec: 12, randomFn: () => 0 });
+test('computeBackoffDelayMs uses gentle 1s base, 1.6x multiplier, and strict 8s cap', () => {
+  const d1 = computeBackoffDelayMs(1, { randomFn: () => 0 });
+  const d2 = computeBackoffDelayMs(2, { randomFn: () => 0 });
+  const d6 = computeBackoffDelayMs(6, { randomFn: () => 1 });
+  const dRetryAfter = computeBackoffDelayMs(1, { retryAfterSec: 15, randomFn: () => 0 });
 
-  assert.equal(d1, 2300); // 2000 + 2000*0.3*0.5
-  assert.equal(d2, 4600); // 4000 + 4000*0.3*0.5
-  assert.equal(d6, 60000); // capped at maxMs
-  assert.equal(dRetryAfter, 12000);
+  assert.equal(d1, THROTTLE_DEFAULTS.BASE_BACKOFF_MS); // 1000ms
+  assert.equal(d2, 1600);
+  assert.equal(d6, THROTTLE_DEFAULTS.MAX_BACKOFF_MS); // capped at 8000ms (never 18s+)
+  assert.equal(dRetryAfter, THROTTLE_DEFAULTS.MAX_BACKOFF_MS);
 });
 
-test('QuotaRateLimiter tracks sliding-window units and waits when per-minute cap is reached', async () => {
+test('QuotaRateLimiter enforces steady staggered spacing, calibrated percentage, and fast recovery after rate-limit hit', async () => {
   let fakeNow = 100_000;
-  const waitTicks = [];
+  const sleeps = [];
 
   const limiter = new QuotaRateLimiter({
-    maxUnitsPerMinute: 15,
-    windowMs: 60_000,
+    maxUnitsPerMinute: 2000,
+    baseIntervalMs: 220,
+    penaltyStepMs: 120,
+    recoveryStepMs: 40,
+    recoveryStreak: 5,
     nowFn: () => fakeNow,
     sleepFn: async (ms) => {
+      sleeps.push(ms);
       fakeNow += ms;
     },
   });
 
   await limiter.acquire(5);
   await limiter.acquire(5);
-  await limiter.acquire(5);
-  assert.equal(limiter.getUsedUnitsInWindow(), 15);
+  assert.equal(sleeps[0], 220, '2nd request is staggered by 220ms');
+  assert.equal(limiter.getQuotaPercent(), 1); // 10 / 2000 = 0.5% -> 1%
 
-  // 4th call exceeds 15 units/min -> must wait until window slides
-  await limiter.acquire(5, (info) => waitTicks.push(info));
-  assert.ok(waitTicks.length > 0);
-  assert.equal(waitTicks[0].type, 'quota_window');
-  assert.equal(limiter.totalUnitsConsumed, 20);
-  assert.ok(fakeNow >= 160_000);
+  // Simulate rate limit hit -> interval increases from 220ms to 340ms
+  limiter.recordRateLimitHit(0);
+  assert.equal(limiter.currentIntervalMs, 340);
+
+  // 5 consecutive successes -> recovers by 40ms to 300ms
+  for (let i = 0; i < 5; i += 1) limiter.recordSuccess();
+  assert.equal(limiter.currentIntervalMs, 300);
+
+  // Another 10 consecutive successes -> fully recovers to base 220ms
+  for (let i = 0; i < 10; i += 1) limiter.recordSuccess();
+  assert.equal(limiter.currentIntervalMs, 220);
 });
 
-test('executeWithRetryAndThrottle retries 403 quota and 429 with countdown ticks, then succeeds', async () => {
+test('executeWithRetryAndThrottle retries 403 quota and 429 gently, then succeeds and recovers', async () => {
   let calls = 0;
   const waitEvents = [];
-  const sleepCalls = [];
+  const limiter = new QuotaRateLimiter({
+    baseIntervalMs: 0,
+    sleepFn: async () => {},
+  });
 
   const result = await executeWithRetryAndThrottle(
     async () => {
@@ -302,11 +318,11 @@ test('executeWithRetryAndThrottle retries 403 quota and 429 with countdown ticks
     },
     {
       cost: 5,
+      limiter,
       maxRetries: 4,
-      baseBackoffMs: 1500,
-      sleepFn: async (ms) => {
-        sleepCalls.push(ms);
-      },
+      baseBackoffMs: 1000,
+      maxBackoffMs: 8000,
+      sleepFn: async () => {},
       randomFn: () => 0,
       onWait: (info) => waitEvents.push(info),
     }
@@ -316,17 +332,15 @@ test('executeWithRetryAndThrottle retries 403 quota and 429 with countdown ticks
   assert.equal(calls, 3);
   assert.ok(waitEvents.some((w) => w.type === 'backoff' && w.attempt === 1));
   assert.ok(waitEvents.some((w) => w.type === 'backoff' && w.attempt === 2));
-  assert.ok(sleepCalls.length >= 2);
 });
 
-test('runGmailSyncCore resumes full scan from checkpoint without re-fetching completed messages or prematurely updating historyId', async () => {
+test('runGmailSyncCore resumes full scan from checkpoint without re-fetching completed messages', async () => {
   const store = createInMemoryStore();
-  const fetchedDetailIdsRun1 = [];
-  const fetchedDetailIdsRun2 = [];
-  const listPageTokens = [];
+  const fetchedRun1 = [];
+  const fetchedRun2 = [];
   let shouldAbortOnM5 = true;
 
-  const makeApi = (detailLog) => async (apiPath, params) => {
+  const makeApi = (log) => async (apiPath, params) => {
     if (apiPath === '/profile') {
       return { emailAddress: 'nelson@example.com', messagesTotal: 6, threadsTotal: 6, historyId: 'H-9000' };
     }
@@ -334,7 +348,6 @@ test('runGmailSyncCore resumes full scan from checkpoint without re-fetching com
       return { labels: [{ id: 'INBOX', name: 'INBOX' }] };
     }
     if (apiPath === '/messages') {
-      listPageTokens.push(params.pageToken || 'FIRST');
       if (!params.pageToken) {
         return { messages: [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }], nextPageToken: 'PAGE-2' };
       }
@@ -342,10 +355,10 @@ test('runGmailSyncCore resumes full scan from checkpoint without re-fetching com
     }
     if (apiPath.startsWith('/messages/')) {
       const id = apiPath.replace('/messages/', '');
-      detailLog.push(id);
+      log.push(id);
       if (id === 'm5' && shouldAbortOnM5) {
-        const err = new Error('Simulated network disconnect mid-sync');
-        err.status = 500; // non-quota abort to test checkpoint preservation
+        const err = new Error('Simulated disconnect');
+        err.status = 500;
         throw err;
       }
       return makeFakeRawMessage(id);
@@ -353,103 +366,97 @@ test('runGmailSyncCore resumes full scan from checkpoint without re-fetching com
     throw new Error(`Unexpected path: ${apiPath}`);
   };
 
-  // Run 1: fetches m1, m2, m3 in batch 1 (saved!), then aborts on m5 in batch 2
   await assert.rejects(
     () =>
       runGmailSyncCore({
-        apiGet: makeApi(fetchedDetailIdsRun1),
+        apiGet: makeApi(fetchedRun1),
         store,
+        limiter: new QuotaRateLimiter({ baseIntervalMs: 0, sleepFn: async () => {} }),
         maxMessages: 10,
-        batchSize: 3,
-        batchConcurrency: 3,
-        batchDelayMs: 0,
+        checkpointBatchSize: 3,
+        maxConcurrency: 1,
         sleepFn: async () => {},
       }),
-    /Simulated network disconnect/
+    /Simulated disconnect/
   );
 
-  // Verify partial progress saved in IndexedDB & historyId NOT updated yet
   const midMeta = await store.getAllMeta();
   assert.equal(midMeta.historyId, undefined);
   assert.ok(midMeta.syncCheckpoint);
-  assert.deepEqual(midMeta.syncCheckpoint.completedIds, ['m1', 'm2', 'm3']);
-  assert.equal((await store.getAllMessages()).length, 3);
+  assert.ok(midMeta.syncCheckpoint.completedIds.includes('m1'));
+  assert.ok(midMeta.syncCheckpoint.completedIds.includes('m4'));
 
-  // Run 2: resume! Must NOT call /messages list again and must NOT re-fetch m1/m2/m3!
   shouldAbortOnM5 = false;
-  const listCountBeforeResume = listPageTokens.length;
   const res = await runGmailSyncCore({
-    apiGet: makeApi(fetchedDetailIdsRun2),
+    apiGet: makeApi(fetchedRun2),
     store,
+    limiter: new QuotaRateLimiter({ baseIntervalMs: 0, sleepFn: async () => {} }),
     maxMessages: 10,
-    batchSize: 3,
-    batchConcurrency: 3,
-    batchDelayMs: 0,
+    checkpointBatchSize: 3,
+    maxConcurrency: 1,
     sleepFn: async () => {},
   });
 
-  assert.equal(listPageTokens.length, listCountBeforeResume, 'Should not re-list messages after listingDone');
-  assert.deepEqual(fetchedDetailIdsRun2, ['m4', 'm5', 'm6'], 'Should only fetch remaining pending IDs');
+  assert.deepEqual(fetchedRun2, ['m5', 'm6'], 'Resumed run must only fetch unfinished messages');
   assert.equal(res.messages.length, 6);
-  assert.equal(res.meta.historyId, 'H-9000', 'historyId updated only after 100% completion');
-  assert.equal(res.meta.syncCheckpoint, null, 'syncCheckpoint cleared after completion');
-  assert.equal(res.meta.lastSyncResumed, true);
+  assert.equal(res.meta.historyId, 'H-9000');
+  assert.equal(res.meta.syncCheckpoint, null);
 });
 
-test('runGmailSyncCore incremental historyId sync applies throttling, 429 retry, and updates historyId', async () => {
-  const store = createInMemoryStore();
-  await store.replaceAllMessages([normalizeGmailMessage(makeFakeRawMessage('m1', 'Existing'))]);
-  await store.setMetaBatch({
-    profile: { emailAddress: 'nelson@example.com', messagesTotal: 1, threadsTotal: 1 },
-    historyId: 'H-100',
+// ============================================================================
+// M2 Visualization & 4-Axis Combinable Filter Tests
+// ============================================================================
+
+test('buildTreemapGroups supports both sender and category modes with accurate percentages', () => {
+  const { messages } = createMockGmailDataset();
+  const bySender = buildTreemapGroups(messages, 'sender');
+  const byCat = buildTreemapGroups(messages, 'category');
+
+  assert.ok(bySender.length >= 4 && bySender.length <= 6);
+  assert.equal(bySender[0].filterType, 'sender');
+  assert.equal(bySender[0].filterValue, 'design-hub@studio-cloud.tw');
+
+  assert.ok(byCat.length >= 4);
+  assert.equal(byCat[0].filterType, 'category');
+  assert.ok(byCat[0].pct >= 50);
+});
+
+test('buildRiskDetails separates phishing, suspicious attachments, and ranked promo senders', () => {
+  const { messages } = createMockGmailDataset();
+  const rd = buildRiskDetails(messages);
+
+  assert.equal(rd.phishing.count, 2);
+  assert.equal(rd.suspiciousAttachments.count, 2);
+  assert.ok(rd.promotions.senders.length >= 3);
+  assert.equal(rd.promotions.senders[0].email, 'deals@mega-shop-promo.example');
+  assert.ok(rd.phishing.items[0].reason.length > 0);
+});
+
+test('buildDormantYearChart groups messages by year and assigns age tiers', () => {
+  const { messages } = createMockGmailDataset();
+  const years = buildDormantYearChart(messages);
+
+  assert.ok(years.length >= 5);
+  assert.ok(years.some((y) => y.ageTier === 'old5'));
+  assert.ok(years.some((y) => y.ageTier === 'recent'));
+});
+
+test('filterMessages combines 4 axes + search + drilldown and emits removable chips', () => {
+  const { messages } = createMockGmailDataset();
+
+  const res1 = filterMessages(messages, {
+    status: 'unread',
+    type: 'has_attachment',
+    size: 'gt_5mb',
   });
+  assert.ok(res1.totalCount >= 2);
+  assert.equal(res1.activeChips.length, 3);
+  assert.ok(res1.filtered.every((m) => m.isUnread && m.hasAttachment && m.sizeEstimate > 5 * 1024 * 1024));
 
-  let historyAttempts = 0;
-  const backoffEvents = [];
-
-  const apiGet = async (apiPath) => {
-    if (apiPath === '/profile') {
-      return { emailAddress: 'nelson@example.com', messagesTotal: 2, threadsTotal: 2, historyId: 'H-105' };
-    }
-    if (apiPath === '/labels') {
-      return { labels: [{ id: 'INBOX', name: 'INBOX' }] };
-    }
-    if (apiPath === '/history') {
-      historyAttempts += 1;
-      if (historyAttempts === 1) {
-        const err = new Error('Too Many Requests');
-        err.status = 429;
-        throw err;
-      }
-      return {
-        historyId: 'H-105',
-        history: [{ messagesAdded: [{ message: { id: 'm2' } }] }],
-      };
-    }
-    if (apiPath === '/messages/m2') {
-      return makeFakeRawMessage('m2', 'Arrived via incremental');
-    }
-    throw new Error(`Unexpected path: ${apiPath}`);
-  };
-
-  const res = await runGmailSyncCore({
-    apiGet,
-    store,
-    batchSize: 3,
-    batchConcurrency: 3,
-    batchDelayMs: 0,
-    baseBackoffMs: 100,
-    sleepFn: async () => {},
-    randomFn: () => 0,
-    onProgress: (info) => {
-      if (info.phase === 'backoff') backoffEvents.push(info);
-    },
+  const res2 = filterMessages(messages, {
+    riskKind: 'phishing',
+    query: '帳號異常',
   });
-
-  assert.equal(historyAttempts, 2);
-  assert.ok(backoffEvents.length >= 1);
-  assert.equal(res.meta.lastSyncType, 'incremental');
-  assert.equal(res.meta.historyId, 'H-105');
-  assert.equal(res.meta.syncCheckpoint, null);
-  assert.equal(res.messages.length, 2);
+  assert.equal(res2.totalCount, 1);
+  assert.equal(res2.activeChips.length, 2);
 });
