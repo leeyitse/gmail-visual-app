@@ -762,7 +762,7 @@ button {
 /* War-Room Tinted Panel Headers */
 .warroom-panel {
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
   display: flex;
   flex-direction: column;
   height: 100%;

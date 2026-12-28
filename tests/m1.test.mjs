@@ -30,7 +30,7 @@ import {
   THROTTLE_DEFAULTS,
 } from '../js/rate-limiter.js';
 import { runGmailSyncCore } from '../js/sync.js';
-import { buildGmailOriginalLink } from '../js/gmail-links.js';
+import { buildGmailOriginalLink, detectMobilePlatform } from '../js/gmail-links.js';
 import { addSavedFilter, loadSavedFilters, removeSavedFilter } from '../js/saved-filters.js';
 import {
   applyLocalActionToMessages,
@@ -475,25 +475,83 @@ test('filterMessages combines 4 axes + search + drilldown and emits removable ch
 // M3 Tests: Original Gmail Links, Saved Filters, Safety Gate, Modify & Undo
 // ============================================================================
 
-test('buildGmailOriginalLink builds multi-account authuser deep link and handles invalid/mock gracefully', () => {
-  const okRes = buildGmailOriginalLink(
-    { id: '18f123abc', threadId: '18f123abc' },
-    'nelson.test@gmail.com',
-    { isMock: false }
+test('buildGmailOriginalLink branches cleanly between Desktop and Mobile formats with authuser, encoding, and error prompts', () => {
+  // Desktop format (preserved unchanged)
+  const desktopRes = buildGmailOriginalLink(
+    { id: '18f123abc', threadId: '18f123abc', rfc822MessageId: '<msg-99@mail.example.com>' },
+    'nelson+work@gmail.com',
+    { isMock: false, isMobile: false }
   );
-  assert.equal(okRes.ok, true);
+  assert.equal(desktopRes.ok, true);
+  assert.equal(desktopRes.platform, 'desktop');
   assert.equal(
-    okRes.url,
-    'https://mail.google.com/mail/u/?authuser=nelson.test%40gmail.com#all/18f123abc'
+    desktopRes.url,
+    'https://mail.google.com/mail/u/?authuser=nelson%2Bwork%40gmail.com#all/18f123abc'
   );
 
-  const mockRes = buildGmailOriginalLink({ id: 'mock-001', threadId: 'th-mock-001' }, 'demo@gmail.com', { isMock: true });
+  // Mobile format (/mail/mu/?authuser=...#cv/All%20Mail/<threadId>) + rfc822msgid search fallback
+  const mobileRes = buildGmailOriginalLink(
+    { id: '18f123abc', threadId: '18f123abc', rfc822MessageId: '<msg-99@mail.example.com>' },
+    'nelson+work@gmail.com',
+    { isMock: false, isMobile: true }
+  );
+  assert.equal(mobileRes.ok, true);
+  assert.equal(mobileRes.platform, 'mobile');
+  assert.equal(
+    mobileRes.url,
+    'https://mail.google.com/mail/mu/?authuser=nelson%2Bwork%40gmail.com#cv/All%20Mail/18f123abc'
+  );
+  assert.equal(
+    mobileRes.fallbackSearchUrl,
+    'https://mail.google.com/mail/mu/?authuser=nelson%2Bwork%40gmail.com#tl/search/rfc822msgid%3Amsg-99%40mail.example.com'
+  );
+
+  // Old cached message without rfc822MessageId still works on mobile via threadId
+  const legacyMobileRes = buildGmailOriginalLink(
+    { id: '18f123abc', threadId: '18f123abc' },
+    'nelson@gmail.com',
+    { isMock: false, isMobile: true }
+  );
+  assert.equal(legacyMobileRes.ok, true);
+  assert.equal(legacyMobileRes.fallbackSearchUrl, null);
+  assert.equal(
+    legacyMobileRes.url,
+    'https://mail.google.com/mail/mu/?authuser=nelson%40gmail.com#cv/All%20Mail/18f123abc'
+  );
+
+  // Mock / Missing ID / Missing account -> plain-language prompts
+  const mockRes = buildGmailOriginalLink({ id: 'mock-001', threadId: 'th-mock-001' }, 'demo@gmail.com', { isMock: true, isMobile: true });
   assert.equal(mockRes.ok, false);
   assert.ok(mockRes.reason.includes('模擬資料'));
 
-  const missingAcc = buildGmailOriginalLink({ id: '18f123abc' }, '', { isMock: false });
+  const missingId = buildGmailOriginalLink({}, 'nelson@gmail.com', { isMock: false, isMobile: true });
+  assert.equal(missingId.ok, false);
+  assert.ok(missingId.reason.includes('編號'));
+
+  const missingAcc = buildGmailOriginalLink({ id: '18f123abc' }, '', { isMock: false, isMobile: true });
   assert.equal(missingAcc.ok, false);
   assert.ok(missingAcc.reason.includes('帳號'));
+
+  // Platform detection & Message-ID header extraction
+  assert.equal(detectMobilePlatform({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }), true);
+  assert.equal(detectMobilePlatform({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)' }), true);
+  assert.equal(detectMobilePlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', innerWidth: 1440, hasCoarsePointer: false }), false);
+
+  const normalized = normalizeGmailMessage({
+    id: '1900abc',
+    threadId: '1900abc',
+    internalDate: '1730000000000',
+    sizeEstimate: 5000,
+    labelIds: ['INBOX'],
+    payload: {
+      headers: [
+        { name: 'From', value: 'Alice <alice@example.com>' },
+        { name: 'Subject', value: 'Test' },
+        { name: 'Message-ID', value: '<abc-123@mail.example.com>' },
+      ],
+    },
+  });
+  assert.equal(normalized.rfc822MessageId, 'abc-123@mail.example.com');
 });
 
 test('saved-filters supports add, persist, load, and delete with validation', () => {

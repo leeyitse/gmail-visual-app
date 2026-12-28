@@ -6,8 +6,8 @@ import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228f';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228f';
+} from './config.js?v=20261228g';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228g';
 import {
   addHistoryEntry,
   clearAllCache,
@@ -18,15 +18,15 @@ import {
   getAllMeta,
   replaceAllMessages,
   updateHistoryEntry,
-} from './db.js?v=20261228f';
+} from './db.js?v=20261228g';
 import {
   ensureAccessToken,
   getTokenState,
   requestModifyUpgrade,
   revokeToken,
   scopeIncludesModify,
-} from './auth.js?v=20261228f';
-import { runGmailSync } from './sync.js?v=20261228f';
+} from './auth.js?v=20261228g';
+import { runGmailSync } from './sync.js?v=20261228g';
 import {
   analyzeMessages,
   buildTreemapGroups,
@@ -35,15 +35,15 @@ import {
   formatBytes,
   formatDateTime,
   generateExportSummary,
-} from './analyzer.js?v=20261228f';
-import { buildGmailOriginalLink } from './gmail-links.js?v=20261228f';
+} from './analyzer.js?v=20261228g';
+import { buildGmailOriginalLink, detectMobilePlatform } from './gmail-links.js?v=20261228g';
 import {
   addSavedFilter,
   hasAnyActiveFilter,
   loadSavedFilters,
   removeSavedFilter,
   sanitizeFilterSnapshot,
-} from './saved-filters.js?v=20261228f';
+} from './saved-filters.js?v=20261228g';
 import {
   applyLocalActionToMessages,
   buildSafetyGateSummary,
@@ -51,8 +51,8 @@ import {
   gmailPostJson,
   M3_ACTION_TYPES,
   undoHistoryEntryCore,
-} from './m3-actions.js?v=20261228f';
-import { createMockGmailDataset } from './mock-data.js?v=20261228f';
+} from './m3-actions.js?v=20261228g';
+import { createMockGmailDataset } from './mock-data.js?v=20261228g';
 
 const state = {
   messages: [],
@@ -589,7 +589,11 @@ function renderDormantYearChart(stats) {
 }
 
 function buildSubjectLinkHtml(m, accountEmail) {
-  const linkInfo = buildGmailOriginalLink(m, accountEmail, { isMock: state.isMockMode });
+  const isMobile = detectMobilePlatform();
+  const linkInfo = buildGmailOriginalLink(m, accountEmail, {
+    isMock: state.isMockMode,
+    isMobile,
+  });
   const unreadClass = m.isUnread ? 'unread' : '';
   if (linkInfo.ok) {
     return `
@@ -652,11 +656,28 @@ function renderFilteredMessageList(messages, meta) {
 
   const allMatchedSelected =
     filtered.length > 0 && filtered.every((m) => state.selectedIds.has(m.id));
+  const matchedSelectedCount = filtered.filter((m) => state.selectedIds.has(m.id)).length;
+
   if ($('btn-select-all-matched')) {
     $('btn-select-all-matched').textContent = allMatchedSelected ? '取消全選結果' : `全選符合結果（${totalCount}）`;
   }
   if ($('chk-table-header-all')) {
     $('chk-table-header-all').checked = allMatchedSelected;
+  }
+  if ($('chk-sticky-select-all')) {
+    $('chk-sticky-select-all').checked = allMatchedSelected;
+    $('chk-sticky-select-all').indeterminate = !allMatchedSelected && matchedSelectedCount > 0;
+  }
+  if ($('sticky-select-all-label')) {
+    $('sticky-select-all-label').textContent = allMatchedSelected
+      ? `取消全選（${totalCount}）`
+      : `全選符合結果（${totalCount}）`;
+  }
+  if ($('sticky-selected-count')) {
+    $('sticky-selected-count').textContent = `已選 ${state.selectedIds.size.toLocaleString()} 封`;
+  }
+  if ($('btn-sticky-clear-selection')) {
+    $('btn-sticky-clear-selection').hidden = state.selectedIds.size === 0;
   }
 
   const previewItems = filtered.slice(0, 60);
@@ -1432,12 +1453,15 @@ function bindEvents() {
   };
 
   $('btn-select-all-matched')?.addEventListener('click', toggleSelectAllMatched);
+  $('btn-sticky-select-all')?.addEventListener('click', toggleSelectAllMatched);
   $('chk-table-header-all')?.addEventListener('change', toggleSelectAllMatched);
-  $('btn-clear-selection')?.addEventListener('click', () => {
+  const clearAllSelection = () => {
     state.selectedIds.clear();
     const { messages, meta } = getActiveData();
     renderFilteredMessageList(messages, meta);
-  });
+  };
+  $('btn-clear-selection')?.addEventListener('click', clearAllSelection);
+  $('btn-sticky-clear-selection')?.addEventListener('click', clearAllSelection);
 
   // M3 Batch Action Triggers -> Safety Gate Modal
   $('btn-batch-archive')?.addEventListener('click', () => openSafetyGate(M3_ACTION_TYPES.ARCHIVE));

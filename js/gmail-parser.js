@@ -146,6 +146,8 @@ export function normalizeGmailMessage(rawMsg) {
   const subject = getHeaderValue(headers, 'Subject') || '（無主旨）';
   const authResults = getHeaderValue(headers, 'Authentication-Results');
   const listUnsub = getHeaderValue(headers, 'List-Unsubscribe');
+  const rawMessageId = getHeaderValue(headers, 'Message-ID') || getHeaderValue(headers, 'Message-Id');
+  const rfc822MessageId = rawMessageId.trim().replace(/^<|>$/g, '').trim();
 
   const sender = parseSenderHeader(fromRaw);
   const att = extractAttachmentInfo(rawMsg?.payload);
@@ -167,6 +169,7 @@ export function normalizeGmailMessage(rawMsg) {
   return {
     id: String(rawMsg.id),
     threadId: String(rawMsg.threadId || ''),
+    rfc822MessageId,
     internalDate: internalDateMs,
     dateIso,
     year,

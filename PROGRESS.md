@@ -3,13 +3,19 @@
 > 本檔案供 Nelson 與 Claude / AI 助手接力開發使用。  
 > 線上網址（GitHub Pages）：`https://leeyitse.github.io/gmail-visual-app/`  
 > 對應 Repo：`leeyitse/gmail-visual-app`  
-> 目前版本：`v1.3.0-m3`（資產版號 `20261228f`，SW Cache：`gmail-visual-pwa-m3-v6`）
+> 目前版本：`v1.3.1-m3`（資產版號 `20261228g`，SW Cache：`gmail-visual-pwa-m3-v7`）
 
 ---
 
 ## 1. 目前階段與狀態
 
-- **目前階段**：**M3（三處篩選整合＋點標題開原信＋`gmail.modify` 安全閘門整理與一鍵復原）已完成建置、單元測試、靜態安全掃描與 GitHub Pages 發布**
+- **目前階段**：**M3 `v1.3.1-m3`（手機 Gmail 深連結分流修正＋清單固定上方 Sticky 全選工具列）已完成並發布 GitHub Pages**
+- **最新修正（v1.3.1-m3 / `20261228g`）**：
+  - **手機開原信深連結修正**（`js/gmail-links.js`、`js/gmail-parser.js`）：
+    - 桌機維持：`https://mail.google.com/mail/u/?authuser=<email>#all/<threadId>`
+    - 手機（瀏覽器與 PWA）：分流為 `https://mail.google.com/mail/mu/?authuser=<email>#cv/All%20Mail/<threadId>`，避免 `/mail/u/` 重導行動版時吃掉 `#all/<threadId>` 退回「主要」收件匣，同時保留 `authuser` 防多帳號開錯並完全相容舊快取。
+    - 同步補擷取 `Message-ID` header（`rfc822MessageId`，不讀內文、不增配額），備援提供 `#tl/search/rfc822msgid:<id>` 格式。
+  - **清單固定上方 Sticky 全選工具列**：於信件清單上方固定顯示「全選符合結果（N）」、即時「已選 M 封」與「取消全選」，捲到清單中段仍可一鍵操作，只選目前篩選結果；桌機與手機 360/390px 皆零溢出。
 - **權限設計（漸進式升級）**：
   - 預設唯讀：`https://www.googleapis.com/auth/gmail.readonly`（同步、視覺化、篩選、開原信照常運作）。
   - 整理升級：使用者主動點選「授權整理權限」或執行批次整理時才申請 `https://www.googleapis.com/auth/gmail.modify`；若不同意，唯讀照常運作。
