@@ -6,8 +6,8 @@ import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228g';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228g';
+} from './config.js?v=20261228h';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228h';
 import {
   addHistoryEntry,
   clearAllCache,
@@ -18,15 +18,15 @@ import {
   getAllMeta,
   replaceAllMessages,
   updateHistoryEntry,
-} from './db.js?v=20261228g';
+} from './db.js?v=20261228h';
 import {
   ensureAccessToken,
   getTokenState,
   requestModifyUpgrade,
   revokeToken,
   scopeIncludesModify,
-} from './auth.js?v=20261228g';
-import { runGmailSync } from './sync.js?v=20261228g';
+} from './auth.js?v=20261228h';
+import { runGmailSync } from './sync.js?v=20261228h';
 import {
   analyzeMessages,
   buildTreemapGroups,
@@ -35,15 +35,15 @@ import {
   formatBytes,
   formatDateTime,
   generateExportSummary,
-} from './analyzer.js?v=20261228g';
-import { buildGmailOriginalLink, detectMobilePlatform } from './gmail-links.js?v=20261228g';
+} from './analyzer.js?v=20261228h';
+import { buildGmailOriginalLink, detectMobilePlatform } from './gmail-links.js?v=20261228h';
 import {
   addSavedFilter,
   hasAnyActiveFilter,
   loadSavedFilters,
   removeSavedFilter,
   sanitizeFilterSnapshot,
-} from './saved-filters.js?v=20261228g';
+} from './saved-filters.js?v=20261228h';
 import {
   applyLocalActionToMessages,
   buildSafetyGateSummary,
@@ -51,8 +51,8 @@ import {
   gmailPostJson,
   M3_ACTION_TYPES,
   undoHistoryEntryCore,
-} from './m3-actions.js?v=20261228g';
-import { createMockGmailDataset } from './mock-data.js?v=20261228g';
+} from './m3-actions.js?v=20261228h';
+import { createMockGmailDataset } from './mock-data.js?v=20261228h';
 
 const state = {
   messages: [],
@@ -677,7 +677,7 @@ function renderFilteredMessageList(messages, meta) {
     $('sticky-selected-count').textContent = `已選 ${state.selectedIds.size.toLocaleString()} 封`;
   }
   if ($('btn-sticky-clear-selection')) {
-    $('btn-sticky-clear-selection').hidden = state.selectedIds.size === 0;
+    $('btn-sticky-clear-selection').hidden = state.selectedIds.size === 0 || allMatchedSelected;
   }
 
   const previewItems = filtered.slice(0, 60);

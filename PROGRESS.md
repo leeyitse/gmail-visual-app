@@ -3,14 +3,14 @@
 > 本檔案供 Nelson 與 Claude / AI 助手接力開發使用。  
 > 線上網址（GitHub Pages）：`https://leeyitse.github.io/gmail-visual-app/`  
 > 對應 Repo：`leeyitse/gmail-visual-app`  
-> 目前版本：`v1.3.1-m3`（資產版號 `20261228g`，SW Cache：`gmail-visual-pwa-m3-v7`）
+> 目前版本：`v1.3.1-m3`（資產版號 `20261228h`，SW Cache：`gmail-visual-pwa-m3-v8`）
 
 ---
 
 ## 1. 目前階段與狀態
 
 - **目前階段**：**M3 `v1.3.1-m3`（手機 Gmail 深連結分流修正＋清單固定上方 Sticky 全選工具列）已完成並發布 GitHub Pages**
-- **最新修正（v1.3.1-m3 / `20261228g`）**：
+- **最新修正（v1.3.1-m3 / `20261228h`）**：
   - **手機開原信深連結修正**（`js/gmail-links.js`、`js/gmail-parser.js`）：
     - 桌機維持：`https://mail.google.com/mail/u/?authuser=<email>#all/<threadId>`
     - 手機（瀏覽器與 PWA）：分流為 `https://mail.google.com/mail/mu/?authuser=<email>#cv/All%20Mail/<threadId>`，避免 `/mail/u/` 重導行動版時吃掉 `#all/<threadId>` 退回「主要」收件匣，同時保留 `authuser` 防多帳號開錯並完全相容舊快取。
