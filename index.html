@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="light" data-mobile-tab="overview">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1d5bbf" />
+  <meta name="description" content="Gmail 視覺化管理 App — 獨立 PWA，即時連 Gmail API，未讀統計、容量地圖、風險寄件者與久未開啟一目了然。" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Gmail 管理" />
+  <title>Gmail 視覺化管理</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261228a" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Topbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="#overview" data-view-link="overview">
+          <img class="brand-icon" src="./icons/icon.svg" alt="" width="28" height="28" />
+          <h1 class="brand-title">Gmail <span class="brand-mid">視覺化</span>管理</h1>
+        </a>
+        <div class="cache-status-pill" id="cache-status-pill" aria-live="polite">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="cache-status-text">尚未同步</span>
+        </div>
+        <span class="mock-mode-pill" id="mock-mode-pill" hidden>模擬資料預覽</span>
+      </div>
+
+      <div class="topbar-right">
+        <button class="btn btn-sm" id="btn-toggle-mock" type="button">模擬預覽</button>
+        <button class="btn btn-sm" id="btn-export-advisor" type="button">匯出摘要</button>
+
+        <button class="btn btn-primary btn-sm" id="btn-sync-now" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+          <span id="btn-sync-label">立即同步</span>
+        </button>
+
+        <div class="theme-switcher" role="group" aria-label="外觀主題">
+          <button class="theme-btn" type="button" data-theme-set="light" aria-pressed="true">淺色</button>
+          <button class="theme-btn" type="button" data-theme-set="dark" aria-pressed="false">深色</button>
+          <button class="theme-btn" type="button" data-theme-set="system" aria-pressed="false">系統</button>
+        </div>
+
+        <button class="btn btn-sm mobile-theme-btn" id="btn-mobile-theme" type="button" aria-label="切換外觀主題">
+          <span id="mobile-theme-label">淺色</span>
+        </button>
+
+        <button class="account-pill" id="btn-account-action" type="button">
+          <span class="status-dot" id="auth-dot"></span>
+          <span id="account-email-text">一鍵登入</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- Desktop Left Sidebar -->
+      <aside class="sidebar" aria-label="主導覽">
+        <div>
+          <div class="nav-section-label nav-section-first">每日看</div>
+          <ul class="nav-list">
+            <li>
+              <button class="nav-item-btn active" type="button" data-view="overview" data-tab="overview">
+                <span class="nav-item-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1" />
+                    <rect x="14" y="3" width="7" height="7" rx="1" />
+                    <rect x="3" y="14" width="7" height="7" rx="1" />
+                    <rect x="14" y="14" width="7" height="7" rx="1" />
+                  </svg>
+                  <span>總覽</span>
+                </span>
+              </button>
+            </li>
+            <li>
+              <button class="nav-item-btn" type="button" data-view="overview" data-tab="storage" data-scroll-target="section-storage">
+                <span class="nav-item-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="2" />
+                    <path d="M3 12h18M12 3v18" />
+                  </svg>
+                  <span>容量</span>
+                </span>
+                <span class="nav-pill tabular" id="nav-pill-storage">0 B</span>
+              </button>
+            </li>
+            <li>
+              <button class="nav-item-btn" type="button" data-view="overview" data-tab="risk" data-scroll-target="section-risk">
+                <span class="nav-item-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  </svg>
+                  <span>風險</span>
+                </span>
+                <span class="nav-pill danger tabular" id="nav-pill-risk">0 警示</span>
+              </button>
+            </li>
+          </ul>
+
+          <div class="nav-section-label">整理與管理</div>
+          <ul class="nav-list">
+            <li>
+              <button class="nav-item-btn" type="button" data-view="overview" data-tab="cleanup" data-scroll-target="section-messages">
+                <span class="nav-item-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M4 6h16M4 12h16M4 18h10" />
+                  </svg>
+                  <span>信件清單</span>
+                </span>
+                <span class="nav-pill tabular" id="nav-pill-total">0 封</span>
+              </button>
+            </li>
+            <li>
+              <button class="nav-item-btn" type="button" data-view="history">
+                <span class="nav-item-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M3 7v6h6" />
+                    <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+                  </svg>
+                  <span>整理紀錄</span>
+                </span>
+                <span class="nav-pill tabular" id="nav-pill-history">M3 開放</span>
+              </button>
+            </li>
+          </ul>
+
+          <div class="nav-section-label">系統</div>
+          <ul class="nav-list">
+            <li>
+              <button class="nav-item-btn" type="button" data-view="verify">
+                <span class="nav-item-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                  <span>同步驗證</span>
+                </span>
+                <span class="nav-pill safe tabular" id="nav-pill-verify">M1 唯讀</span>
+              </button>
+            </li>
+            <li>
+              <button class="nav-item-btn" type="button" data-view="settings">
+                <span class="nav-item-left">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                  <span>設定</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div class="safety-guard-card">
+          <div class="safety-guard-title">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+            <span>目前為 M1 唯讀驗證模式</span>
+          </div>
+          <div class="safety-guard-meta">
+            <div>只申請 <strong>gmail.readonly</strong>，絕不寄信、絕不刪除</div>
+            <div>資料僅存於你的瀏覽器與 Google 之間</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Area -->
+      <main class="main-content">
+        <!-- Sync Progress Banner -->
+        <div class="banner banner-info" id="sync-progress-banner" hidden>
+          <div style="flex: 1;">
+            <div class="banner-title" id="sync-progress-title">正在同步 Gmail 信件中繼資料…</div>
+            <p class="banner-desc" id="sync-progress-msg">僅使用唯讀連線取得信件標題、寄件者與附件大小…</p>
+            <div class="progress-bar-track">
+              <div class="progress-bar-fill indeterminate"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Offline / Cache Timestamp Strip -->
+        <div class="banner banner-warn banner-compact" id="offline-banner" hidden>
+          <span class="banner-compact-dot" aria-hidden="true"></span>
+          <div class="banner-compact-copy">
+            <span class="banner-title" id="offline-banner-title">離線檢視上次暫存資料</span>
+            <span class="banner-sep" aria-hidden="true">·</span>
+            <span class="banner-desc" id="offline-banner-desc">恢復連線後再點「立即同步」更新最新信件。</span>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             VIEW 0: 總覽
+             ================================================================ -->
+        <section class="view-panel active" id="view-overview" aria-labelledby="overview-heading">
+          <h2 class="sr-only" id="overview-heading">信箱總覽</h2>
+
+          <!-- Onboarding Banner -->
+          <div class="banner banner-info" id="overview-empty-banner">
+            <div>
+              <div class="banner-title">尚未同步你的 Gmail 信箱（M1 唯讀驗證）</div>
+              <p class="banner-desc">登入後只讀取信件清單與容量統計，絕不寄信也不會刪除任何信件；或先點右側「查看模擬預覽」體驗戰情室介面。</p>
+            </div>
+            <div class="banner-actions">
+              <button class="btn btn-sm" id="btn-onboarding-mock" type="button">查看模擬預覽</button>
+              <button class="btn btn-primary btn-sm" id="btn-onboarding-signin" type="button">一鍵登入並同步</button>
+            </div>
+          </div>
+
+          <!-- Row 1: 4 War-Room KPI Cards -->
+          <div class="kpi-grid mobile-sec-overview">
+            <button class="kpi-card kpi-accent-blue" type="button" data-mobile-jump="cleanup">
+              <div class="kpi-warroom-head">
+                <span class="kpi-label">未讀信件</span>
+                <span class="kpi-icon-box accent" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="2" y="4" width="20" height="16" rx="2" />
+                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-value tabular" id="kpi-unread">0 <span class="unit">封</span></div>
+              <div class="kpi-footnote tabular" id="kpi-unread-sub">佔已掃描 0%</div>
+            </button>
+
+            <button class="kpi-card kpi-accent-red" type="button" data-mobile-jump="storage">
+              <div class="kpi-warroom-head">
+                <span class="kpi-label">佔空間最大寄件者</span>
+                <span class="kpi-icon-box danger" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                    <circle cx="9" cy="7" r="4" />
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-value danger tabular" id="kpi-top-sender-size">0 B</div>
+              <div class="kpi-footnote" id="kpi-top-sender-name">尚未同步資料</div>
+            </button>
+
+            <button class="kpi-card kpi-accent-amber" type="button" data-mobile-jump="storage">
+              <div class="kpi-warroom-head">
+                <span class="kpi-label">附件總大小</span>
+                <span class="kpi-icon-box warn" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-value warn tabular" id="kpi-attach-size">0 B</div>
+              <div class="kpi-footnote tabular" id="kpi-attach-count">0 封含附件信件</div>
+            </button>
+
+            <button class="kpi-card kpi-accent-slate" type="button" data-mobile-jump="cleanup">
+              <div class="kpi-warroom-head">
+                <span class="kpi-label">久未開啟</span>
+                <span class="kpi-icon-box purple" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 6v6l4 2" />
+                  </svg>
+                </span>
+              </div>
+              <div class="kpi-value tabular" id="kpi-dormant-count">0 <span class="unit">封</span></div>
+              <div class="kpi-footnote tabular" id="kpi-dormant-sub">超過 1 年 · 0 B</div>
+            </button>
+          </div>
+
+          <!-- Mobile One-Screen Bottom Safety Strip -->
+          <div class="mobile-overview-strip" id="mobile-overview-strip">
+            <span>✓ M1 唯讀保護（不寄信／不刪除）</span>
+            <span class="tabular" id="mobile-sync-time">尚未同步</span>
+          </div>
+
+          <!-- Row 2: War-Room Two-Column Panels -->
+          <div class="hero-visual-grid">
+            <section class="card warroom-panel warroom-panel-blue mobile-sec-storage" id="section-storage">
+              <div class="card-header warroom-panel-header">
+                <div class="warroom-panel-title-wrap">
+                  <h3 class="card-title"><span class="panel-dot panel-dot-blue"></span>佔空間寄件者排行</h3>
+                  <p class="card-subtitle">M1 即時統計前 6 名寄件者容量，M2 將升級完整容量地圖</p>
+                </div>
+                <span class="panel-badge panel-badge-blue tabular" id="panel-total-size-badge">總計 0 B</span>
+              </div>
+              <div class="sender-bar-list" id="sender-bar-list">
+                <div class="card-subtitle">尚未同步資料，請登入同步或開啟模擬預覽。</div>
+              </div>
+            </section>
+
+            <section class="card warroom-panel warroom-panel-red mobile-sec-risk" id="section-risk">
+              <div class="card-header warroom-panel-header">
+                <div class="warroom-panel-title-wrap">
+                  <h3 class="card-title"><span class="panel-dot panel-dot-red"></span>風險與分類概況</h3>
+                  <p class="card-subtitle">自動偵測驗證異常、可疑附件與促銷電子報</p>
+                </div>
+                <span class="panel-badge panel-badge-red tabular" id="panel-risk-alert-badge">0 警示</span>
+              </div>
+              <div>
+                <div class="risk-rows">
+                  <div class="risk-row-card danger">
+                    <div>
+                      <div class="risk-row-title">疑似釣魚／驗證異常</div>
+                      <div class="risk-row-desc">SPF/DKIM 失敗或高風險主旨關鍵字</div>
+                    </div>
+                    <div class="risk-row-count tabular" id="risk-phishing-count">0</div>
+                  </div>
+                  <div class="risk-row-card warn">
+                    <div>
+                      <div class="risk-row-title">含可疑附件</div>
+                      <div class="risk-row-desc">含壓縮檔、執行檔或網頁檔附件</div>
+                    </div>
+                    <div class="risk-row-count tabular" id="risk-attach-count">0</div>
+                  </div>
+                  <div class="risk-row-card info">
+                    <div>
+                      <div class="risk-row-title">促銷／可退訂電子報</div>
+                      <div class="risk-row-desc">含促銷分類或退訂標頭之大量寄件</div>
+                    </div>
+                    <div class="risk-row-count tabular" id="risk-promo-count">0</div>
+                  </div>
+                </div>
+                <div class="category-chip-row" id="category-chip-row"></div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Row 3: Message Metadata Preview -->
+          <section class="card warroom-panel warroom-panel-purple mobile-sec-cleanup" id="section-messages">
+            <div class="card-header warroom-panel-header">
+              <div class="warroom-panel-title-wrap">
+                <h3 class="card-title"><span class="panel-dot panel-dot-purple"></span>信件中繼資料清單（M1 唯讀預覽）</h3>
+                <p class="card-subtitle">驗證寄件者、主旨、附件大小與風險標籤；M2 加入四維篩選與年份圖</p>
+              </div>
+              <span class="panel-badge panel-badge-purple tabular" id="msg-list-count-badge">0 封</span>
+            </div>
+
+            <div class="msg-table-wrap">
+              <table class="msg-table">
+                <thead>
+                  <tr>
+                    <th>寄件者</th>
+                    <th>主旨與摘要</th>
+                    <th>狀態／標籤</th>
+                    <th>日期</th>
+                    <th>大小</th>
+                  </tr>
+                </thead>
+                <tbody id="msg-table-body">
+                  <tr>
+                    <td colspan="5" class="card-subtitle">尚未同步信件資料。</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="msg-mobile-list" id="msg-mobile-list"></div>
+          </section>
+        </section>
+
+        <!-- ================================================================
+             VIEW 1: 同步驗證（M1 核心驗證頁）
+             ================================================================ -->
+        <section class="view-panel" id="view-verify" aria-labelledby="verify-heading">
+          <h2 class="sr-only" id="verify-heading">同步與權限驗證</h2>
+
+          <div class="verify-grid">
+            <article class="channel-card">
+              <div class="channel-header">
+                <span class="channel-badge">本機已快取信件</span>
+                <span class="tag accent">IndexedDB</span>
+              </div>
+              <div class="channel-count tabular" id="verify-cached-count">0</div>
+              <p class="channel-desc">合計估計容量：<strong class="tabular" id="verify-cached-bytes">0 B</strong></p>
+            </article>
+
+            <article class="channel-card">
+              <div class="channel-header">
+                <span class="channel-badge">增量同步進度碼</span>
+                <span class="tag" id="verify-sync-mode-tag">未同步</span>
+              </div>
+              <div class="channel-count mono" id="verify-history-id" style="font-size: 24px;">—</div>
+              <p class="channel-desc" id="verify-delta-note">首次同步後自動使用 Gmail historyId 增量更新。</p>
+            </article>
+
+            <article class="channel-card">
+              <div class="channel-header">
+                <span class="channel-badge">唯讀安全狀態</span>
+                <span class="tag safe">已通過</span>
+              </div>
+              <div class="channel-count" style="font-size: 24px; color: var(--safe-text);">gmail.readonly</div>
+              <p class="channel-desc">程式碼零寄信、零永久刪除呼叫，僅透過 HTTP GET 讀取。</p>
+            </article>
+          </div>
+
+          <div class="detail-grid">
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Gmail 帳號與同步對照</h3>
+                  <p class="card-subtitle">核對官方信件總數、標籤數與本機快取狀態</p>
+                </div>
+                <button class="btn btn-sm" id="btn-force-full-scan" type="button">強制全量重掃</button>
+              </div>
+              <div class="metric-list">
+                <div class="metric-row">
+                  <span class="metric-key">目前登入信箱</span>
+                  <span class="metric-val" id="diag-email">尚未登入</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">Gmail 官方總信件數 (messagesTotal)</span>
+                  <span class="metric-val tabular" id="diag-official-messages">—</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">Gmail 對話串總數 (threadsTotal)</span>
+                  <span class="metric-val tabular" id="diag-official-threads">—</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">已讀取標籤數 (labels)</span>
+                  <span class="metric-val tabular" id="diag-label-count">—</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">目前核准權限 (scope)</span>
+                  <span class="metric-val mono" id="diag-granted-scope">尚未授權</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">離線快取與登入續期紀錄</h3>
+                  <p class="card-subtitle">離線時自動顯示上次同步時間，Token 僅存於記憶體</p>
+                </div>
+                <span class="tag" id="diag-online-badge">線上</span>
+              </div>
+              <div class="metric-list">
+                <div class="metric-row">
+                  <span class="metric-key">上次同步時間</span>
+                  <span class="metric-val tabular" id="diag-last-sync-at">—</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">最近一次同步耗時</span>
+                  <span class="metric-val tabular" id="diag-sync-duration">—</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">目前登入 Token 狀態</span>
+                  <span class="metric-val tabular" id="diag-token-state">尚未登入</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">登入與續期次數</span>
+                  <span class="metric-val tabular" id="diag-token-audit">0 次登入 · 0 次續期</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">最近增量異動摘要</span>
+                  <span class="metric-val" id="diag-delta-summary">—</span>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 2: 整理紀錄（M3 預留）
+             ================================================================ -->
+        <section class="view-panel" id="view-history" aria-labelledby="history-heading">
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="history-heading">整理紀錄與一鍵復原（M3 開放）</h2>
+                <p class="card-subtitle">目前 M1 階段嚴格維持唯讀驗證，不會改動任何真實信件。</p>
+              </div>
+              <span class="tag safe">M1 唯讀保護中</span>
+            </div>
+            <p class="banner-desc" style="font-size: 14.5px; line-height: 1.7;">
+              進入 M3 升級 <code>gmail.modify</code> 權限後，所有封存、加標籤、移到垃圾桶動作皆會先經由安全閘門列清單確認，並在此留下完整操作紀錄與「一鍵復原」按鈕。系統永遠不會申請寄信或永久刪除權限。
+            </p>
+          </section>
+        </section>
+
+        <!-- ================================================================
+             VIEW 3: 設定（放大字體、底部不被遮）
+             ================================================================ -->
+        <section class="view-panel" id="view-settings" aria-labelledby="settings-heading">
+          <div class="detail-grid">
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title" id="settings-heading">登入與 Google Cloud 設定</h2>
+                  <p class="card-subtitle">已預填與 Drive 版相同之 Client ID；需確認該 GCP 專案已啟用 Gmail API。</p>
+                </div>
+              </div>
+
+              <form id="client-id-form">
+                <div class="form-group">
+                  <label class="form-label" for="input-default-client-id">預設 Client ID</label>
+                  <input class="form-input mono" id="input-default-client-id" type="text" readonly />
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="input-override-client-id">本機覆寫其他 Client ID（選填）</label>
+                  <input class="form-input mono" id="input-override-client-id" type="text" placeholder="留空即使用預設值" />
+                </div>
+
+                <div class="form-actions">
+                  <button class="btn btn-primary" type="submit">儲存設定</button>
+                  <button class="btn" type="button" id="btn-reset-client-id">恢復預設值</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">外觀與本機暫存</h3>
+                  <p class="card-subtitle">登出會撤銷權杖並清除這台裝置上的所有信件暫存</p>
+                </div>
+              </div>
+
+              <div class="metric-list" style="margin-bottom: 20px;">
+                <div class="metric-row">
+                  <span class="metric-key">目前操作權限</span>
+                  <span class="metric-val" id="settings-permission-status">M1 唯讀（尚未授權）</span>
+                </div>
+                <div class="metric-row">
+                  <span class="metric-key">這台裝置暫存信件</span>
+                  <span class="metric-val tabular" id="settings-cache-count">0 封</span>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <span class="form-label">外觀模式（首次進入預設淺色）</span>
+                <div class="form-actions">
+                  <button class="btn btn-sm" type="button" data-theme-set="light">淺色</button>
+                  <button class="btn btn-sm" type="button" data-theme-set="dark">深色</button>
+                  <button class="btn btn-sm" type="button" data-theme-set="system">跟隨系統</button>
+                </div>
+              </div>
+
+              <div class="form-actions">
+                <button class="btn" type="button" id="btn-clear-cache">清除暫存資料</button>
+                <button class="btn btn-danger-outline" type="button" id="btn-sign-out">登出並清除暫存</button>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             VIEW 4: 手機「更多」選單
+             ================================================================ -->
+        <section class="view-panel" id="view-more" aria-labelledby="more-heading">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" id="more-heading">更多功能與系統設定</h2>
+                <p class="card-subtitle">快速存取同步驗證、摘要匯出與設定頁</p>
+              </div>
+            </div>
+            <div class="more-menu-grid">
+              <button class="more-tile" type="button" id="more-sync-btn">
+                <strong>立即同步 Gmail</strong>
+                <span>透過 historyId 增量更新</span>
+              </button>
+              <button class="more-tile" type="button" id="more-mock-btn">
+                <strong>切換模擬預覽</strong>
+                <span>不登入即可檢視介面</span>
+              </button>
+              <button class="more-tile" type="button" data-view="verify">
+                <strong>同步與權限驗證</strong>
+                <span>核對 historyId 與唯讀狀態</span>
+              </button>
+              <button class="more-tile" type="button" id="more-export-btn">
+                <strong>匯出摘要報告</strong>
+                <span>預設遮蔽寄件者隱私</span>
+              </button>
+              <button class="more-tile" type="button" data-view="history">
+                <strong>整理紀錄</strong>
+                <span>M3 升級後支援一鍵復原</span>
+              </button>
+              <button class="more-tile" type="button" data-view="settings">
+                <strong>系統設定</strong>
+                <span>外觀、Client ID 與登出</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Mobile Fixed 5-Tab Bottom Navigation Bar -->
+    <nav class="mobile-nav" aria-label="手機版導覽">
+      <button class="mobile-nav-btn active" type="button" data-view="overview" data-tab="overview">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1" />
+          <rect x="14" y="3" width="7" height="7" rx="1" />
+          <rect x="3" y="14" width="7" height="7" rx="1" />
+          <rect x="14" y="14" width="7" height="7" rx="1" />
+        </svg>
+        <span>總覽</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-view="overview" data-tab="storage">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M3 12h18M12 3v18" />
+        </svg>
+        <span>容量</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-view="overview" data-tab="risk">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        </svg>
+        <span>風險</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-view="overview" data-tab="cleanup">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h10" />
+        </svg>
+        <span>清單</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-view="more" data-tab="more">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="5" r="1.5" />
+          <circle cx="12" cy="12" r="1.5" />
+          <circle cx="12" cy="19" r="1.5" />
+        </svg>
+        <span>更多</span>
+      </button>
+    </nav>
+
+    <!-- Export Summary Modal -->
+    <div class="modal-backdrop" id="export-modal" hidden role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div>
+            <h3 class="card-title" id="export-modal-title">匯出信箱摘要</h3>
+            <p class="card-subtitle">只產生本機文字或檔案，絕不會自動寄出。</p>
+          </div>
+          <button class="btn btn-sm" id="btn-close-export-modal" type="button">關閉</button>
+        </div>
+        <div class="modal-body">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <label style="display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer;">
+              <input type="checkbox" id="chk-mask-sensitive" checked />
+              <span>隱藏寄件者與敏感資訊（預設開啟）</span>
+            </label>
+            <div class="segmented-tabs" role="group" aria-label="匯出格式">
+              <button class="seg-tab active" type="button" data-export-format="markdown">Markdown</button>
+              <button class="seg-tab" type="button" data-export-format="json">JSON</button>
+            </div>
+          </div>
+          <pre class="modal-pre" id="export-preview-text"></pre>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-sm" id="btn-copy-export" type="button">複製文字</button>
+          <button class="btn btn-primary btn-sm" id="btn-download-export" type="button">下載檔案</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=20261228a"></script>
+</body>
+</html>
