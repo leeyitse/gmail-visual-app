@@ -17,8 +17,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=20261228h" />
-  <link rel="stylesheet" href="./css/visual-dashboard.css?v=20261228h" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261228i" />
+  <link rel="stylesheet" href="./css/visual-dashboard.css?v=20261228i" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -367,8 +367,14 @@
 
                 <!-- Equal-Width Aligned Category Grid -->
                 <div class="category-grid-wrap">
-                  <h4 class="category-grid-title">類別容量分佈（等寬對齊 · 點擊篩選）</h4>
+                  <h4 class="category-grid-title">系統類別容量分佈（等寬對齊 · 點擊篩選）</h4>
                   <div class="category-equal-grid" id="category-equal-grid"></div>
+                </div>
+
+                <!-- Custom User Labels Overview Grid (Equal-Width Aligned) -->
+                <div class="category-grid-wrap" id="custom-label-grid-wrap">
+                  <h4 class="category-grid-title" id="custom-label-grid-title">Gmail 自訂標籤總覽（等寬對齊 · 點擊篩選）</h4>
+                  <div class="category-equal-grid" id="custom-label-grid"></div>
                 </div>
               </div>
             </section>
@@ -428,8 +434,66 @@
             </div>
 
             <div>
-              <div class="filter-toolbar">
-                <div class="filter-search-row">
+              <!-- Desktop Inline 5-Axis Filter Grid (Hidden on Mobile; Mobile uses Bottom-Sheet Drawer) -->
+              <div class="filter-4axis-grid desktop-inline-filters">
+                <div class="filter-axis-group">
+                  <label class="filter-axis-label" for="filter-status">狀態</label>
+                  <select class="filter-select" id="filter-status">
+                    <option value="all">全部狀態</option>
+                    <option value="unread">未讀信件</option>
+                    <option value="read">已讀信件</option>
+                    <option value="starred">已加星號</option>
+                    <option value="risk">有風險警示</option>
+                  </select>
+                </div>
+
+                <div class="filter-axis-group">
+                  <label class="filter-axis-label" for="filter-type">類型</label>
+                  <select class="filter-select" id="filter-type">
+                    <option value="all">全部類型</option>
+                    <option value="primary">主要信件</option>
+                    <option value="promotions">促銷內容</option>
+                    <option value="updates">最新動態</option>
+                    <option value="social">社交網路</option>
+                    <option value="forums">論壇討論</option>
+                    <option value="other">其他分類</option>
+                    <option value="has_attachment">含附件信件</option>
+                  </select>
+                </div>
+
+                <div class="filter-axis-group">
+                  <label class="filter-axis-label" for="filter-time">時間</label>
+                  <select class="filter-select" id="filter-time">
+                    <option value="all">全部時間</option>
+                    <option value="30d">近 30 天</option>
+                    <option value="1y">近 1 年內</option>
+                    <option value="older_1y">超過 1 年（久未開啟）</option>
+                    <option value="older_3y">超過 3 年</option>
+                  </select>
+                </div>
+
+                <div class="filter-axis-group">
+                  <label class="filter-axis-label" for="filter-size">大小</label>
+                  <select class="filter-select" id="filter-size">
+                    <option value="all">全部大小</option>
+                    <option value="gt_5mb">大於 5 MB</option>
+                    <option value="1mb_5mb">1 MB – 5 MB</option>
+                    <option value="100kb_1mb">100 KB – 1 MB</option>
+                    <option value="lt_100kb">小於 100 KB</option>
+                  </select>
+                </div>
+
+                <div class="filter-axis-group">
+                  <label class="filter-axis-label" for="filter-custom-label">自訂標籤</label>
+                  <select class="filter-select" id="filter-custom-label">
+                    <option value="">全部自訂標籤</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Unified Sticky Search & Action Toolbar (Desktop same-row; Mobile 3 equal-width buttons) -->
+              <div class="msg-sticky-toolbar" id="msg-sticky-toolbar" aria-label="搜尋與篩選操作列">
+                <div class="msg-search-wrap">
                   <input
                     class="filter-search-input"
                     id="filter-search-input"
@@ -437,87 +501,15 @@
                     placeholder="搜尋寄件者、Email、主旨或摘要…"
                     aria-label="搜尋信件"
                   />
-                  <button class="btn btn-primary btn-sm mobile-filter-trigger" id="btn-open-filter-drawer" type="button">
-                    <span>篩選</span>
-                    <span class="tabular" id="mobile-filter-badge"></span>
+                </div>
+                <div class="filter-action-grid">
+                  <button class="btn btn-primary toolbar-action-btn mobile-filter-trigger" id="btn-open-filter-drawer" type="button">
+                    <span id="mobile-filter-btn-label">篩選</span>
                   </button>
-                  <button class="btn btn-sm" id="btn-select-all-matched" type="button">全選符合結果</button>
-                  <button class="btn btn-sm" id="btn-clear-all-filters" type="button">清除篩選</button>
+                  <button class="btn toolbar-action-btn" id="btn-select-all-matched" type="button">全選（0）</button>
+                  <button class="btn toolbar-action-btn" id="btn-clear-all-filters" type="button">清除篩選</button>
                 </div>
-
-                <!-- Saved Filters Bar (Shared State) -->
-                <div class="saved-filters-bar" id="saved-filters-bar">
-                  <span class="saved-filters-title">常用篩選：</span>
-                  <div class="saved-filters-list" id="saved-filters-list"></div>
-                  <button class="btn btn-sm" id="btn-open-save-filter" type="button">＋ 儲存目前篩選</button>
-                </div>
-
-                <!-- 4-Axis Filter Grid (Desktop Inline; Mobile uses Bottom-Sheet Drawer) -->
-                <div class="filter-4axis-grid desktop-inline-filters">
-                  <div class="filter-axis-group">
-                    <label class="filter-axis-label" for="filter-status">狀態</label>
-                    <select class="filter-select" id="filter-status">
-                      <option value="all">全部狀態</option>
-                      <option value="unread">未讀信件</option>
-                      <option value="read">已讀信件</option>
-                      <option value="starred">已加星號</option>
-                      <option value="risk">有風險警示</option>
-                    </select>
-                  </div>
-
-                  <div class="filter-axis-group">
-                    <label class="filter-axis-label" for="filter-type">類型</label>
-                    <select class="filter-select" id="filter-type">
-                      <option value="all">全部類型</option>
-                      <option value="primary">主要信件</option>
-                      <option value="promotions">促銷內容</option>
-                      <option value="updates">最新動態</option>
-                      <option value="social">社交網路</option>
-                      <option value="forums">論壇討論</option>
-                      <option value="other">其他分類</option>
-                      <option value="has_attachment">含附件信件</option>
-                    </select>
-                  </div>
-
-                  <div class="filter-axis-group">
-                    <label class="filter-axis-label" for="filter-time">時間</label>
-                    <select class="filter-select" id="filter-time">
-                      <option value="all">全部時間</option>
-                      <option value="30d">近 30 天</option>
-                      <option value="1y">近 1 年內</option>
-                      <option value="older_1y">超過 1 年（久未開啟）</option>
-                      <option value="older_3y">超過 3 年</option>
-                    </select>
-                  </div>
-
-                  <div class="filter-axis-group">
-                    <label class="filter-axis-label" for="filter-size">大小</label>
-                    <select class="filter-select" id="filter-size">
-                      <option value="all">全部大小</option>
-                      <option value="gt_5mb">大於 5 MB</option>
-                      <option value="1mb_5mb">1 MB – 5 MB</option>
-                      <option value="100kb_1mb">100 KB – 1 MB</option>
-                      <option value="lt_100kb">小於 100 KB</option>
-                    </select>
-                  </div>
-                </div>
-
-                <!-- Active Filter Chips -->
-                <div class="active-chips-row" id="active-filter-chips" hidden></div>
-              </div>
-
-              <!-- Sticky Select-All Toolbar (Pinned while scrolling Desktop & Mobile 360/390px) -->
-              <div class="msg-sticky-select-bar" id="msg-sticky-select-bar" aria-label="清單全選工具列">
-                <div class="msg-sticky-left">
-                  <button class="msg-sticky-toggle-btn" id="btn-sticky-select-all" type="button">
-                    <input class="msg-checkbox" type="checkbox" id="chk-sticky-select-all" tabindex="-1" aria-hidden="true" />
-                    <span id="sticky-select-all-label">全選符合結果（0）</span>
-                  </button>
-                </div>
-                <div class="msg-sticky-right">
-                  <span class="msg-sticky-count tabular" id="sticky-selected-count">已選 0 封</span>
-                  <button class="btn btn-sm" id="btn-sticky-clear-selection" type="button" hidden>取消全選</button>
-                </div>
+                <span class="msg-sticky-count tabular" id="sticky-selected-count" hidden>已選 0 封</span>
               </div>
 
               <!-- Desktop Table View -->
@@ -920,40 +912,17 @@
             </div>
           </div>
 
-          <div>
-            <div class="filter-axis-label" style="margin-bottom: 6px;">常用篩選一鍵套用</div>
-            <div class="saved-filters-list" id="drawer-saved-filters-list"></div>
+          <div class="filter-axis-group">
+            <label class="filter-axis-label" for="drawer-filter-custom-label">Gmail 自訂標籤</label>
+            <select class="filter-select" id="drawer-filter-custom-label">
+              <option value="">全部自訂標籤</option>
+            </select>
           </div>
         </div>
         <div class="filter-drawer-footer">
           <button class="btn btn-sm" id="btn-drawer-clear" type="button">清除全部</button>
           <button class="btn btn-primary btn-sm" id="btn-drawer-apply" type="button">查看符合結果</button>
         </div>
-      </div>
-    </div>
-
-    <!-- Save Filter Name Modal -->
-    <div class="modal-backdrop" id="save-filter-modal" hidden role="dialog" aria-modal="true" aria-labelledby="save-filter-modal-title">
-      <div class="modal-dialog" style="max-width: 440px;">
-        <div class="modal-header">
-          <div>
-            <h3 class="card-title" id="save-filter-modal-title">儲存常用篩選</h3>
-            <p class="card-subtitle">替目前的篩選條件取個好記的名字，之後一鍵套用。</p>
-          </div>
-          <button class="btn btn-sm" id="btn-close-save-filter" type="button">關閉</button>
-        </div>
-        <form id="save-filter-form">
-          <div class="modal-body">
-            <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" for="input-saved-filter-name">篩選名稱</label>
-              <input class="form-input" id="input-saved-filter-name" type="text" maxlength="24" placeholder="例如：未讀大附件、2022舊帳單" required />
-            </div>
-          </div>
-          <div class="modal-footer">
-            <button class="btn btn-sm" id="btn-cancel-save-filter" type="button">取消</button>
-            <button class="btn btn-primary btn-sm" type="submit">儲存標籤</button>
-          </div>
-        </form>
       </div>
     </div>
 
@@ -988,6 +957,6 @@
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261228h"></script>
+  <script type="module" src="./js/app.js?v=20261228i"></script>
 </body>
 </html>

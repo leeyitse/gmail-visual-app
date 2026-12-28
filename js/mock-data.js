@@ -4,7 +4,7 @@
  * 僅於使用者主動切換「模擬資料預覽」時顯示，絕不寫入真實 IndexedDB 快取。
  */
 
-import { normalizeGmailMessage } from './gmail-parser.js?v=20261228h';
+import { normalizeGmailMessage } from './gmail-parser.js?v=20261228i';
 
 function makeRaw({
   id,
@@ -236,6 +236,27 @@ export function createMockGmailDataset() {
   ];
 
   const messages = rawList.map(normalizeGmailMessage);
+
+  // Attach fake user custom labels (including nested labels) for M3 UI preview & unit tests
+  const customLabelAssignments = {
+    'mock-001': ['Label_work', 'Label_work_design'],
+    'mock-002': ['Label_work_design'],
+    'mock-003': ['Label_work_design'],
+    'mock-007': ['Label_finance_tax'],
+    'mock-010': ['Label_finance_tax'],
+    'mock-011': ['Label_travel'],
+    'mock-012': ['Label_learn'],
+    'mock-014': ['Label_learn'],
+    'mock-015': ['Label_work'],
+    'mock-018': ['Label_travel'],
+  };
+  for (const m of messages) {
+    const extra = customLabelAssignments[m.id];
+    if (extra) {
+      m.labelIds = Array.from(new Set([...m.labelIds, ...extra]));
+    }
+  }
+
   const labels = [
     { id: 'INBOX', name: 'INBOX', type: 'system' },
     { id: 'UNREAD', name: 'UNREAD', type: 'system' },
@@ -245,6 +266,11 @@ export function createMockGmailDataset() {
     { id: 'CATEGORY_UPDATES', name: 'CATEGORY_UPDATES', type: 'system' },
     { id: 'CATEGORY_SOCIAL', name: 'CATEGORY_SOCIAL', type: 'system' },
     { id: 'CATEGORY_FORUMS', name: 'CATEGORY_FORUMS', type: 'system' },
+    { id: 'Label_work', name: '工作', type: 'user' },
+    { id: 'Label_work_design', name: '工作/設計專案', type: 'user' },
+    { id: 'Label_finance_tax', name: '財務/報稅憑證', type: 'user' },
+    { id: 'Label_travel', name: '旅遊與里程', type: 'user' },
+    { id: 'Label_learn', name: '學習進修', type: 'user' },
   ];
 
   const meta = {

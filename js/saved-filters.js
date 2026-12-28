@@ -31,6 +31,8 @@ export function sanitizeFilterSnapshot(filters = {}) {
     type: String(filters.type || 'all'),
     time: String(filters.time || 'all'),
     size: String(filters.size || 'all'),
+    labelId: String(filters.labelId || ''),
+    labelName: String(filters.labelName || ''),
     senderEmail: String(filters.senderEmail || ''),
     senderLabel: String(filters.senderLabel || ''),
     riskKind: String(filters.riskKind || ''),
@@ -46,6 +48,7 @@ export function hasAnyActiveFilter(filters = {}) {
     f.type !== 'all' ||
     f.time !== 'all' ||
     f.size !== 'all' ||
+    f.labelId ||
     f.senderEmail ||
     f.riskKind ||
     f.year != null

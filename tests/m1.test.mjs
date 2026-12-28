@@ -13,11 +13,13 @@ import {
 } from '../js/gmail-parser.js';
 import {
   analyzeMessages,
+  buildCustomLabelStats,
   buildDormantYearChart,
   buildRiskDetails,
   buildTreemapGroups,
   filterMessages,
   formatBytes,
+  formatNestedLabelName,
   generateExportSummary,
   maskEmail,
 } from '../js/analyzer.js';
@@ -649,4 +651,35 @@ test('estimateCacheBytes computes non-zero local IndexedDB cache footprint for S
   const { messages, labels, meta } = createMockGmailDataset();
   const bytes = estimateCacheBytes(messages, labels, meta, []);
   assert.ok(bytes > 2000);
+});
+
+test('custom Gmail labels: nested formatting, overview stats, and labelId filtering work together', () => {
+  assert.equal(formatNestedLabelName('工作/設計專案'), '工作 / 設計專案');
+  assert.equal(formatNestedLabelName('財務 / 報稅憑證'), '財務 / 報稅憑證');
+
+  const { messages, labels } = createMockGmailDataset();
+  const stats = buildCustomLabelStats(messages, labels);
+
+  assert.equal(stats.totalCustomLabels, 5);
+  assert.equal(stats.byId.has('INBOX'), false);
+  assert.equal(stats.byId.has('Label_work_design'), true);
+  assert.equal(stats.byId.get('Label_work_design').displayName, '工作 / 設計專案');
+  assert.ok(stats.byId.get('Label_work_design').count >= 2);
+  assert.ok(stats.byId.get('Label_work_design').bytes > 0);
+
+  const res = filterMessages(messages, {
+    labelId: 'Label_work_design',
+    labelName: '工作/設計專案',
+  });
+  assert.equal(res.totalCount, stats.byId.get('Label_work_design').count);
+  assert.ok(res.filtered.every((m) => m.labelIds.includes('Label_work_design')));
+  assert.ok(res.activeChips.some((c) => c.key === 'labelId' && c.label.includes('工作 / 設計專案')));
+
+  const combined = filterMessages(messages, {
+    status: 'unread',
+    labelId: 'Label_work_design',
+    labelName: '工作/設計專案',
+  });
+  assert.ok(combined.filtered.every((m) => m.isUnread && m.labelIds.includes('Label_work_design')));
+  assert.equal(combined.activeChips.length, 2);
 });

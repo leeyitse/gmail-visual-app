@@ -266,6 +266,59 @@ export function buildDormantYearChart(messages = [], nowMs = Date.now()) {
   });
 }
 
+/**
+ * Formats nested Gmail custom label paths cleanly (e.g. "工作/設計專案" -> "工作 / 設計專案").
+ */
+export function formatNestedLabelName(name = '') {
+  return String(name || '')
+    .split('/')
+    .map((seg) => seg.trim())
+    .filter(Boolean)
+    .join(' / ');
+}
+
+/**
+ * Extracts user-created custom labels (type === 'user') and computes count & total bytes per label.
+ */
+export function buildCustomLabelStats(messages = [], labels = []) {
+  const userLabels = (Array.isArray(labels) ? labels : [])
+    .filter((l) => l && l.id && l.type === 'user')
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hant'));
+
+  const byId = new Map();
+  for (const l of userLabels) {
+    byId.set(l.id, {
+      id: l.id,
+      rawName: String(l.name || l.id),
+      displayName: formatNestedLabelName(l.name || l.id),
+      isNested: String(l.name || '').includes('/'),
+      count: 0,
+      bytes: 0,
+    });
+  }
+
+  for (const msg of Array.isArray(messages) ? messages : []) {
+    const size = Math.max(0, Number(msg.sizeEstimate || 0));
+    for (const lid of Array.isArray(msg.labelIds) ? msg.labelIds : []) {
+      const entry = byId.get(lid);
+      if (entry) {
+        entry.count += 1;
+        entry.bytes += size;
+      }
+    }
+  }
+
+  const list = Array.from(byId.values()).sort(
+    (a, b) => b.bytes - a.bytes || b.count - a.count || a.rawName.localeCompare(b.rawName, 'zh-Hant')
+  );
+
+  return {
+    list,
+    byId,
+    totalCustomLabels: userLabels.length,
+  };
+}
+
 const FILTER_LABELS = {
   status: {
     unread: '狀態：未讀',
@@ -312,6 +365,8 @@ export function filterMessages(messages = [], filters = {}, nowMs = Date.now()) 
     type: 'all',
     time: 'all',
     size: 'all',
+    labelId: '',
+    labelName: '',
     senderEmail: '',
     senderLabel: '',
     riskKind: '',
@@ -353,6 +408,8 @@ export function filterMessages(messages = [], filters = {}, nowMs = Date.now()) 
     if (f.size === '100kb_1mb' && (sz < 100 * kb || sz >= 1 * mb)) return false;
     if (f.size === 'lt_100kb' && sz >= 100 * kb) return false;
 
+    if (f.labelId && !(Array.isArray(m.labelIds) && m.labelIds.includes(f.labelId))) return false;
+
     if (f.senderEmail && m.senderEmail !== f.senderEmail) return false;
 
     if (f.riskKind === 'phishing' && m.riskLevel !== 'phishing') return false;
@@ -372,6 +429,7 @@ export function filterMessages(messages = [], filters = {}, nowMs = Date.now()) 
   if (f.type !== 'all') activeChips.push({ key: 'type', label: FILTER_LABELS.type[f.type] || f.type });
   if (f.time !== 'all') activeChips.push({ key: 'time', label: FILTER_LABELS.time[f.time] || f.time });
   if (f.size !== 'all') activeChips.push({ key: 'size', label: FILTER_LABELS.size[f.size] || f.size });
+  if (f.labelId) activeChips.push({ key: 'labelId', label: `自訂標籤：${formatNestedLabelName(f.labelName || f.labelId)}` });
   if (f.senderEmail) activeChips.push({ key: 'senderEmail', label: `寄件者：${f.senderLabel || f.senderEmail}` });
   if (f.riskKind) activeChips.push({ key: 'riskKind', label: FILTER_LABELS.riskKind[f.riskKind] || f.riskKind });
   if (f.year != null) activeChips.push({ key: 'year', label: `年份：${f.year} 年` });

@@ -9,14 +9,14 @@
  * - 每次操作寫入本機操作紀錄，支援一鍵復原（恢復 INBOX / untrash / 移除標籤）
  */
 
-import { APP_CONFIG } from './config.js?v=20261228h';
-import { formatBytes } from './analyzer.js?v=20261228h';
+import { APP_CONFIG } from './config.js?v=20261228i';
+import { formatBytes } from './analyzer.js?v=20261228i';
 import {
   defaultSleep,
   executeWithRetryAndThrottle,
   GMAIL_QUOTA_COSTS,
   QuotaRateLimiter,
-} from './rate-limiter.js?v=20261228h';
+} from './rate-limiter.js?v=20261228i';
 
 export const M3_ACTION_TYPES = Object.freeze({
   ARCHIVE: 'archive',

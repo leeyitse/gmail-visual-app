@@ -6,8 +6,8 @@ import {
   APP_CONFIG,
   getClientIdOverride,
   setClientIdOverride,
-} from './config.js?v=20261228h';
-import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228h';
+} from './config.js?v=20261228i';
+import { applyTheme, cycleThemeMode, initTheme } from './theme.js?v=20261228i';
 import {
   addHistoryEntry,
   clearAllCache,
@@ -18,32 +18,28 @@ import {
   getAllMeta,
   replaceAllMessages,
   updateHistoryEntry,
-} from './db.js?v=20261228h';
+} from './db.js?v=20261228i';
 import {
   ensureAccessToken,
   getTokenState,
   requestModifyUpgrade,
   revokeToken,
   scopeIncludesModify,
-} from './auth.js?v=20261228h';
-import { runGmailSync } from './sync.js?v=20261228h';
+} from './auth.js?v=20261228i';
+import { runGmailSync } from './sync.js?v=20261228i';
 import {
   analyzeMessages,
+  buildCustomLabelStats,
   buildTreemapGroups,
   CATEGORY_LABELS,
   filterMessages,
   formatBytes,
   formatDateTime,
+  formatNestedLabelName,
   generateExportSummary,
-} from './analyzer.js?v=20261228h';
-import { buildGmailOriginalLink, detectMobilePlatform } from './gmail-links.js?v=20261228h';
-import {
-  addSavedFilter,
-  hasAnyActiveFilter,
-  loadSavedFilters,
-  removeSavedFilter,
-  sanitizeFilterSnapshot,
-} from './saved-filters.js?v=20261228h';
+} from './analyzer.js?v=20261228i';
+import { buildGmailOriginalLink, detectMobilePlatform } from './gmail-links.js?v=20261228i';
+import { sanitizeFilterSnapshot } from './saved-filters.js?v=20261228i';
 import {
   applyLocalActionToMessages,
   buildSafetyGateSummary,
@@ -51,8 +47,8 @@ import {
   gmailPostJson,
   M3_ACTION_TYPES,
   undoHistoryEntryCore,
-} from './m3-actions.js?v=20261228h';
-import { createMockGmailDataset } from './mock-data.js?v=20261228h';
+} from './m3-actions.js?v=20261228i';
+import { createMockGmailDataset } from './mock-data.js?v=20261228i';
 
 const state = {
   messages: [],
@@ -69,7 +65,6 @@ const state = {
   mobileTab: 'overview',
   exportFormat: 'markdown',
   treemapMode: 'sender',
-  savedFilters: [],
   filters: sanitizeFilterSnapshot({}),
   selectedIds: new Set(),
   pendingGate: null, // { actionType, messages }
@@ -175,12 +170,14 @@ function syncFilterInputsFromState() {
   if ($('filter-type')) $('filter-type').value = f.type;
   if ($('filter-time')) $('filter-time').value = f.time;
   if ($('filter-size')) $('filter-size').value = f.size;
+  if ($('filter-custom-label')) $('filter-custom-label').value = f.labelId;
 
   // Mobile drawer selects (shared state)
   if ($('drawer-filter-status')) $('drawer-filter-status').value = f.status;
   if ($('drawer-filter-type')) $('drawer-filter-type').value = f.type;
   if ($('drawer-filter-time')) $('drawer-filter-time').value = f.time;
   if ($('drawer-filter-size')) $('drawer-filter-size').value = f.size;
+  if ($('drawer-filter-custom-label')) $('drawer-filter-custom-label').value = f.labelId;
 }
 
 function resetAllFilters() {
@@ -369,28 +366,6 @@ function renderStatusHeader(activeMeta) {
   }
 }
 
-function renderSavedFilters() {
-  const buildHtml = (list) => {
-    if (!list || list.length === 0) {
-      return '<span class="card-subtitle" style="margin: 0;">尚未儲存常用篩選</span>';
-    }
-    return list
-      .map(
-        (item) => `
-        <span class="saved-filter-pill">
-          <button class="saved-filter-apply" type="button" data-apply-saved-filter="${escapeHtml(item.id)}">${escapeHtml(item.name)}</button>
-          <button class="saved-filter-del" type="button" data-delete-saved-filter="${escapeHtml(item.id)}" aria-label="刪除常用篩選 ${escapeHtml(item.name)}">×</button>
-        </span>
-      `
-      )
-      .join('');
-  };
-
-  const html = buildHtml(state.savedFilters);
-  if ($('saved-filters-list')) $('saved-filters-list').innerHTML = html;
-  if ($('drawer-saved-filters-list')) $('drawer-saved-filters-list').innerHTML = html;
-}
-
 function renderTreemap(messages, stats) {
   $('panel-total-size-badge').textContent = `總計 ${formatBytes(stats.totalBytes)}`;
   const stage = $('treemap-stage');
@@ -464,6 +439,70 @@ function renderTreemap(messages, stats) {
         `;
       })
       .join('');
+  }
+}
+
+function renderCustomLabelsOverviewAndSelects(messages, labels) {
+  const { list, totalCustomLabels } = buildCustomLabelStats(messages, labels);
+  const grid = $('custom-label-grid');
+  const titleEl = $('custom-label-grid-title');
+
+  if (titleEl) {
+    titleEl.textContent =
+      totalCustomLabels > 0
+        ? `Gmail 自訂標籤總覽（共 ${totalCustomLabels} 個 · 等寬對齊 · 點擊篩選）`
+        : 'Gmail 自訂標籤總覽';
+  }
+
+  if (grid) {
+    if (messages.length === 0 && totalCustomLabels === 0) {
+      grid.innerHTML =
+        '<div class="card-subtitle" style="grid-column: 1 / -1;">尚未同步信箱資料；完成同步後會自動顯示你在 Gmail 建立的自訂分類標籤（含巢狀標籤）。</div>';
+    } else if (totalCustomLabels === 0) {
+      grid.innerHTML =
+        '<div class="card-subtitle" style="grid-column: 1 / -1;">目前帳號沒有偵測到自訂標籤，若剛新增標籤請點「立即同步」更新。</div>';
+    } else {
+      grid.innerHTML = list
+        .map((l) => {
+          const isActive = state.filters.labelId === l.id;
+          return `
+            <button
+              class="cat-grid-card custom-label-card ${isActive ? 'active' : ''}"
+              type="button"
+              data-custom-label-filter="${escapeHtml(l.id)}"
+              data-custom-label-name="${escapeHtml(l.rawName)}"
+              title="${escapeHtml(l.displayName)}"
+            >
+              <span class="cat-grid-name">🏷️ ${escapeHtml(l.displayName)}</span>
+              <span class="cat-grid-meta tabular">${l.count.toLocaleString()} 封 · ${formatBytes(l.bytes)}</span>
+            </button>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  // Populate desktop & mobile drawer custom-label <select> options (alphabetical for nested grouping)
+  const sortedForSelect = [...list].sort((a, b) =>
+    a.rawName.localeCompare(b.rawName, 'zh-Hant')
+  );
+  const optionsHtml = [
+    '<option value="">全部自訂標籤</option>',
+    ...sortedForSelect.map(
+      (l) =>
+        `<option value="${escapeHtml(l.id)}" data-label-raw="${escapeHtml(l.rawName)}">${escapeHtml(l.displayName)}（${l.count} 封）</option>`
+    ),
+  ].join('');
+
+  const desktopSel = $('filter-custom-label');
+  const drawerSel = $('drawer-filter-custom-label');
+  if (desktopSel) {
+    desktopSel.innerHTML = optionsHtml;
+    desktopSel.value = state.filters.labelId || '';
+  }
+  if (drawerSel) {
+    drawerSel.innerHTML = optionsHtml;
+    drawerSel.value = state.filters.labelId || '';
   }
 }
 
@@ -623,61 +662,35 @@ function buildSubjectLinkHtml(m, accountEmail) {
   `;
 }
 
-function renderFilteredMessageList(messages, meta) {
+function renderFilteredMessageList(messages, meta, labels = getActiveData().labels) {
   const { filtered, totalCount, totalBytes, activeChips } = filterMessages(messages, state.filters);
+  const { byId: customLabelById } = buildCustomLabelStats(messages, labels);
   const accountEmail = meta.profile?.emailAddress || '';
 
   $('msg-list-count-badge').textContent = `符合 ${totalCount.toLocaleString()} 封，共 ${formatBytes(totalBytes)}`;
-  if ($('mobile-filter-badge')) {
-    $('mobile-filter-badge').textContent = activeChips.length > 0 ? `(${activeChips.length})` : '';
+  if ($('mobile-filter-btn-label')) {
+    $('mobile-filter-btn-label').textContent =
+      activeChips.length > 0 ? `篩選（${activeChips.length}）` : '篩選';
   }
   if ($('btn-drawer-apply')) {
     $('btn-drawer-apply').textContent = `套用（符合 ${totalCount.toLocaleString()} 封）`;
   }
 
-  // Active Filter Chips
-  const chipsRow = $('active-filter-chips');
-  if (activeChips.length === 0) {
-    chipsRow.hidden = true;
-    chipsRow.innerHTML = '';
-  } else {
-    chipsRow.hidden = false;
-    chipsRow.innerHTML = activeChips
-      .map(
-        (c) => `
-        <span class="active-filter-chip">
-          <span>${escapeHtml(c.label)}</span>
-          <button type="button" data-remove-chip="${escapeHtml(c.key)}" aria-label="移除 ${escapeHtml(c.label)}">×</button>
-        </span>
-      `
-      )
-      .join('');
-  }
-
   const allMatchedSelected =
     filtered.length > 0 && filtered.every((m) => state.selectedIds.has(m.id));
-  const matchedSelectedCount = filtered.filter((m) => state.selectedIds.has(m.id)).length;
 
   if ($('btn-select-all-matched')) {
-    $('btn-select-all-matched').textContent = allMatchedSelected ? '取消全選結果' : `全選符合結果（${totalCount}）`;
+    $('btn-select-all-matched').textContent = allMatchedSelected
+      ? '取消全選'
+      : `全選（${totalCount.toLocaleString()}）`;
+    $('btn-select-all-matched').setAttribute('aria-pressed', String(allMatchedSelected));
   }
   if ($('chk-table-header-all')) {
     $('chk-table-header-all').checked = allMatchedSelected;
   }
-  if ($('chk-sticky-select-all')) {
-    $('chk-sticky-select-all').checked = allMatchedSelected;
-    $('chk-sticky-select-all').indeterminate = !allMatchedSelected && matchedSelectedCount > 0;
-  }
-  if ($('sticky-select-all-label')) {
-    $('sticky-select-all-label').textContent = allMatchedSelected
-      ? `取消全選（${totalCount}）`
-      : `全選符合結果（${totalCount}）`;
-  }
   if ($('sticky-selected-count')) {
     $('sticky-selected-count').textContent = `已選 ${state.selectedIds.size.toLocaleString()} 封`;
-  }
-  if ($('btn-sticky-clear-selection')) {
-    $('btn-sticky-clear-selection').hidden = state.selectedIds.size === 0 || allMatchedSelected;
+    $('sticky-selected-count').hidden = state.selectedIds.size === 0;
   }
 
   const previewItems = filtered.slice(0, 60);
@@ -699,6 +712,14 @@ function renderFilteredMessageList(messages, meta) {
       else if (m.category === 'promotions') tags.push('<span class="tag">促銷</span>');
       else tags.push(`<span class="tag">${escapeHtml(CATEGORY_LABELS[m.category] || '一般')}</span>`);
       if (m.hasAttachment) tags.push(`<span class="tag">📎 ${m.attachmentCount}</span>`);
+      for (const lid of Array.isArray(m.labelIds) ? m.labelIds : []) {
+        const custom = customLabelById.get(lid);
+        if (custom) {
+          tags.push(
+            `<span class="tag custom-label" title="自訂標籤：${escapeHtml(custom.displayName)}">🏷️ ${escapeHtml(custom.displayName)}</span>`
+          );
+        }
+      }
       return tags.join(' ');
     };
 
@@ -803,7 +824,7 @@ function renderHistoryView(history) {
     .join('');
 }
 
-function renderOverview(messages, meta) {
+function renderOverview(messages, meta, labels = []) {
   const stats = analyzeMessages(messages);
   $('overview-empty-banner').hidden = messages.length > 0;
 
@@ -830,10 +851,10 @@ function renderOverview(messages, meta) {
   $('kpi-dormant-sub').textContent = `超過 1 年 · ${formatBytes(stats.dormantBytes)}`;
 
   renderTreemap(messages, stats);
+  renderCustomLabelsOverviewAndSelects(messages, labels);
   renderRiskLists(stats);
   renderDormantYearChart(stats);
-  renderSavedFilters();
-  renderFilteredMessageList(messages, meta);
+  renderFilteredMessageList(messages, meta, labels);
 }
 
 function renderVerifyAndSettings(messages, labels, meta, history) {
@@ -919,7 +940,7 @@ function renderAll() {
   renderStatusHeader(meta);
   renderResumeBanner(meta);
   renderM3UpgradeBanner(meta);
-  renderOverview(messages, meta);
+  renderOverview(messages, meta, labels);
   renderHistoryView(history);
   renderVerifyAndSettings(messages, labels, meta, history);
 }
@@ -1024,7 +1045,10 @@ function openSafetyGate(actionType) {
   let selectedLabelName = '';
 
   if (actionType === M3_ACTION_TYPES.ADD_LABEL) {
-    const userLabels = (labels || []).filter((l) => l.type === 'user');
+    const userLabels = (labels || [])
+      .filter((l) => l.type === 'user' && l.id && l.name)
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hant'))
+      .map((l) => ({ id: l.id, name: formatNestedLabelName(l.name) }));
     const availableLabels =
       userLabels.length > 0
         ? userLabels
@@ -1284,34 +1308,12 @@ function bindEvents() {
     syncFilterInputsFromState();
     renderAll();
   });
-
-  // 3. Save Filter Modal
-  $('btn-open-save-filter')?.addEventListener('click', () => {
-    if (!hasAnyActiveFilter(state.filters)) {
-      showToast('請先選擇至少一個篩選條件，再儲存成常用篩選。', 'warn');
-      return;
-    }
-    $('input-saved-filter-name').value = '';
-    $('save-filter-modal').hidden = false;
-    $('input-saved-filter-name').focus();
-  });
-  const closeSaveFilter = () => {
-    $('save-filter-modal').hidden = true;
-  };
-  $('btn-close-save-filter')?.addEventListener('click', closeSaveFilter);
-  $('btn-cancel-save-filter')?.addEventListener('click', closeSaveFilter);
-  $('save-filter-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    try {
-      const name = $('input-saved-filter-name').value;
-      const { item, list } = addSavedFilter(state.savedFilters, name, state.filters);
-      state.savedFilters = list;
-      closeSaveFilter();
-      renderSavedFilters();
-      showToast(`已儲存常用篩選「${item.name}」。`, 'safe');
-    } catch (err) {
-      showToast(err?.message || '儲存常用篩選失敗。', 'warn');
-    }
+  $('drawer-filter-custom-label')?.addEventListener('change', (e) => {
+    const sel = e.target;
+    state.filters.labelId = sel.value;
+    state.filters.labelName = sel.options?.[sel.selectedIndex]?.dataset?.labelRaw || '';
+    syncFilterInputsFromState();
+    renderAll();
   });
 
   // Event delegation for dynamic elements
@@ -1321,29 +1323,6 @@ function bindEvents() {
     if (invalidLink) {
       e.preventDefault();
       showToast(invalidLink.dataset.openOriginalInvalid, 'warn');
-      return;
-    }
-
-    const applySavedBtn = e.target.closest('[data-apply-saved-filter]');
-    if (applySavedBtn) {
-      const id = applySavedBtn.dataset.applySavedFilter;
-      const found = state.savedFilters.find((f) => f.id === id);
-      if (found) {
-        state.filters = sanitizeFilterSnapshot(found.filters);
-        syncFilterInputsFromState();
-        renderAll();
-        closeDrawer();
-        showToast(`已套用常用篩選「${found.name}」。`, 'safe');
-      }
-      return;
-    }
-
-    const delSavedBtn = e.target.closest('[data-delete-saved-filter]');
-    if (delSavedBtn) {
-      const id = delSavedBtn.dataset.deleteSavedFilter;
-      state.savedFilters = removeSavedFilter(state.savedFilters, id);
-      renderSavedFilters();
-      showToast('已刪除該常用篩選標籤。', 'safe');
       return;
     }
 
@@ -1373,6 +1352,18 @@ function bindEvents() {
       return;
     }
 
+    const customLabelBtn = e.target.closest('[data-custom-label-filter]');
+    if (customLabelBtn) {
+      const lid = customLabelBtn.dataset.customLabelFilter;
+      const lname = customLabelBtn.dataset.customLabelName || '';
+      const isSame = state.filters.labelId === lid;
+      jumpToMessageListWithFilters({
+        labelId: isSame ? '' : lid,
+        labelName: isSame ? '' : lname,
+      });
+      return;
+    }
+
     const riskBtn = e.target.closest('[data-risk-filter]');
     if (riskBtn) {
       jumpToMessageListWithFilters({ riskKind: riskBtn.dataset.riskFilter });
@@ -1395,23 +1386,9 @@ function bindEvents() {
       jumpToMessageListWithFilters({ year: nextYear });
       return;
     }
-
-    const removeChipBtn = e.target.closest('[data-remove-chip]');
-    if (removeChipBtn) {
-      const key = removeChipBtn.dataset.removeChip;
-      if (key === 'query') state.filters.query = '';
-      else if (key === 'senderEmail') {
-        state.filters.senderEmail = '';
-        state.filters.senderLabel = '';
-      } else if (key === 'riskKind') state.filters.riskKind = '';
-      else if (key === 'year') state.filters.year = null;
-      else if (key in state.filters) state.filters[key] = 'all';
-      syncFilterInputsFromState();
-      renderAll();
-    }
   });
 
-  // Desktop 4-Axis Filter Inputs
+  // Desktop 5-Axis Filter Inputs (4-Axis + Custom Label)
   $('filter-search-input')?.addEventListener('input', (e) => {
     state.filters.query = e.target.value;
     const { messages, meta } = getActiveData();
@@ -1437,6 +1414,13 @@ function bindEvents() {
     syncFilterInputsFromState();
     renderAll();
   });
+  $('filter-custom-label')?.addEventListener('change', (e) => {
+    const sel = e.target;
+    state.filters.labelId = sel.value;
+    state.filters.labelName = sel.options?.[sel.selectedIndex]?.dataset?.labelRaw || '';
+    syncFilterInputsFromState();
+    renderAll();
+  });
 
   $('btn-clear-all-filters')?.addEventListener('click', resetAllFilters);
 
@@ -1453,7 +1437,6 @@ function bindEvents() {
   };
 
   $('btn-select-all-matched')?.addEventListener('click', toggleSelectAllMatched);
-  $('btn-sticky-select-all')?.addEventListener('click', toggleSelectAllMatched);
   $('chk-table-header-all')?.addEventListener('change', toggleSelectAllMatched);
   const clearAllSelection = () => {
     state.selectedIds.clear();
@@ -1461,7 +1444,6 @@ function bindEvents() {
     renderFilteredMessageList(messages, meta);
   };
   $('btn-clear-selection')?.addEventListener('click', clearAllSelection);
-  $('btn-sticky-clear-selection')?.addEventListener('click', clearAllSelection);
 
   // M3 Batch Action Triggers -> Safety Gate Modal
   $('btn-batch-archive')?.addEventListener('click', () => openSafetyGate(M3_ACTION_TYPES.ARCHIVE));
@@ -1639,7 +1621,6 @@ function bindEvents() {
 
 async function init() {
   initTheme(updateThemeButtons);
-  state.savedFilters = loadSavedFilters();
   bindEvents();
 
   if ('serviceWorker' in navigator) {
