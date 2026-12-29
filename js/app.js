@@ -1624,7 +1624,7 @@ async function init() {
   bindEvents();
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
       // Ignore SW errors in restricted preview contexts
     });
   }

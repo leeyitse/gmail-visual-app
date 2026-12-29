@@ -2,7 +2,8 @@
  * Service Worker — Gmail 視覺化管理 PWA (M3 v5: 3-Place Filters, Original Links & Safe Modify)
  */
 
-const CACHE_NAME = 'gmail-visual-pwa-m3-v9';
+const CACHE_PREFIX = 'gmail-visual-pwa-';
+const CACHE_NAME = 'gmail-visual-pwa-m3-v10';
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
@@ -43,7 +44,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
           .map((key) => caches.delete(key))
       )
     )
@@ -65,7 +66,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.origin !== self.location.origin) {
+  const scopePath = new URL(self.registration.scope).pathname;
+  if (url.origin !== self.location.origin || !url.pathname.startsWith(scopePath)) {
     return;
   }
 
@@ -78,6 +80,14 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request))
+      .catch(() =>
+        caches.match(request).then((cached) => {
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            return caches.match('./index.html');
+          }
+          return undefined;
+        })
+      )
   );
 });

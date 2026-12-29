@@ -1,16 +1,17 @@
 {
-  "id": "./",
+  "id": "/gmail-visual-app/",
   "name": "Gmail 視覺化管理",
   "short_name": "Gmail 管理",
   "description": "Gmail 視覺化信箱整理工具 — 未讀統計、容量地圖、風險寄件者與久未開啟信件一目了然。",
   "lang": "zh-Hant",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "/gmail-visual-app/",
+  "scope": "/gmail-visual-app/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "background_color": "#e9eff7",
   "theme_color": "#1d5bbf",
   "orientation": "any",
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "./icons/icon-192.png",
